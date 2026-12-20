@@ -1,13 +1,17 @@
 package com.barrierfree.bf.global.auth;
 
+import com.barrierfree.bf.user.entity.User;
+import com.barrierfree.bf.user.repository.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -23,6 +27,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
   private final JwtProvider jwtProvider;
+  private final ObjectProvider<UserRepository> userRepositoryProvider;
 
   @Override
   protected void doFilterInternal(
@@ -39,21 +44,33 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         // 3. 토큰에서 유저 ID 추출
         Long userId = jwtProvider.getUserIdFromToken(jwt);
 
-        // 4. 토큰에서 Role 추출 및 권한 설정
+        // 4. 탈퇴한 회원의 기존 토큰 차단: UserRepository가 있으면 활성 회원 여부를 확인합니다.
+        UserRepository userRepository = userRepositoryProvider.getIfAvailable();
         String role = jwtProvider.getRoleFromToken(jwt);
+        if (userRepository != null) {
+          Optional<User> activeUser = userRepository.findByIdAndIsDeletedFalse(userId);
+          if (activeUser.isEmpty()) {
+            filterChain.doFilter(request, response);
+            return;
+          }
+          if (activeUser.get().getRole() != null) {
+            role = activeUser.get().getRole().getKey();
+          }
+        }
 
-        // 실무 환경: DB 조회를 최소화하기 위해 토큰에 있는 정보만으로 임시 Authentication 객체를 만듭니다.
-        // Role 정보를 토큰의 claim에서 추출하여 GUEST와 USER를 구분합니다.
-        UsernamePasswordAuthenticationToken authentication =
-            new UsernamePasswordAuthenticationToken(
-                userId, null, List.of(new SimpleGrantedAuthority(role)));
+        if (StringUtils.hasText(role)) {
+          UsernamePasswordAuthenticationToken authentication =
+              new UsernamePasswordAuthenticationToken(
+                  userId, null, List.of(new SimpleGrantedAuthority(role)));
 
-        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+          authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 
-        // 5. Spring Security Context에 인증 정보 저장 (이후 컨트롤러에서 @AuthenticationPrincipal로 꺼내 씀)
-        SecurityContextHolder.getContext().setAuthentication(authentication);
+          // 5. Spring Security Context에 인증 정보 저장 (이후 컨트롤러에서 @AuthenticationPrincipal로 꺼내 씀)
+          SecurityContextHolder.getContext().setAuthentication(authentication);
+        }
       }
     } catch (Exception ex) {
+      SecurityContextHolder.clearContext();
       log.error("Security Context에 사용자 인증을 설정할 수 없습니다.", ex);
     }
 

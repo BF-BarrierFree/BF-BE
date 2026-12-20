@@ -71,6 +71,8 @@ class CourseControllerTest {
     when(jwtProvider.validateAccessToken("test-token")).thenReturn(true);
     when(jwtProvider.getUserIdFromToken("test-token")).thenReturn(1L);
     when(jwtProvider.getRoleFromToken("test-token")).thenReturn("ROLE_USER");
+    when(userRepository.findByIdAndIsDeletedFalse(1L))
+        .thenReturn(Optional.of(User.builder().role(Role.USER).build()));
   }
 
   @ParameterizedTest

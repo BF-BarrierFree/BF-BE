@@ -1,5 +1,7 @@
 package com.barrierfree.bf.taxi.controller;
 
+import com.barrierfree.bf.global.exception.CustomException;
+import com.barrierfree.bf.global.exception.ErrorCode;
 import com.barrierfree.bf.global.response.ApiResponse;
 import com.barrierfree.bf.taxi.batch.TaxiCenterBatchService;
 import com.barrierfree.bf.taxi.dto.TaxiCenterResponse;
@@ -10,6 +12,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -52,11 +55,19 @@ public class TaxiReservationController {
   @Operation(summary = "예약 이력 저장", description = "사용자가 최종적으로 시도한 예약 이력을 데이터베이스에 저장합니다.")
   @PostMapping("/reservations")
   public ApiResponse<?> createReservationHistory(
-      @Parameter(description = "사용자 ID", example = "1") @RequestParam
-          Long userId, // 실무에서는 @AuthenticationPrincipal이나 AuthUser 어노테이션 등으로 대체
+      @Parameter(hidden = true) @AuthenticationPrincipal Long authenticatedUserId,
+      @Parameter(description = "(레거시 호환용 선택 파라미터) 인증된 사용자 ID와 일치해야 합니다.", example = "1")
+          @RequestParam(required = false)
+          Long userId,
       @RequestBody TaxiReservationRequest.CreateReservation request) {
+    if (authenticatedUserId == null) {
+      throw new CustomException(ErrorCode.HANDLE_ACCESS_DENIED);
+    }
+    if (userId != null && !userId.equals(authenticatedUserId)) {
+      throw new CustomException(ErrorCode.HANDLE_ACCESS_DENIED);
+    }
 
-    taxiReservationService.saveReservationHistory(userId, request);
+    taxiReservationService.saveReservationHistory(authenticatedUserId, request);
     return ApiResponse.successWithNoContent();
   }
 

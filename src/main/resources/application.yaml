@@ -38,7 +38,7 @@ cors:
 
 # --- 외부 API 연동 설정 ---
 jwt:
-  secret: ${JWT_SECRET:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+  secret: ${JWT_SECRET}
   access-expiration: ${JWT_ACCESS_EXPIRATION:3600000}
   refresh-expiration: ${JWT_REFRESH_EXPIRATION:1209600000}
 
@@ -57,7 +57,7 @@ google:
     api-key: ${GOOGLE_MAP_API_KEY}
 
 openrouteservice:
-  base-url: https://api.openrouteservice.org
+  base-url: ${ORS_BASE_URL:https://api.heigit.org/openrouteservice}
   api-key: ${ORS_API_KEY}
 
 jina:

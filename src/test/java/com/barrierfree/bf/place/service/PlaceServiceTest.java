@@ -5,9 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.barrierfree.bf.global.enums.MobilityType;
 import com.barrierfree.bf.global.exception.CustomException;
 import com.barrierfree.bf.global.exception.ErrorCode;
 import com.barrierfree.bf.place.domain.PlaceCategory;
@@ -15,21 +17,51 @@ import com.barrierfree.bf.place.dto.GooglePlaceResponseDto;
 import com.barrierfree.bf.place.dto.PlaceDetailResponse;
 import com.barrierfree.bf.place.dto.PlaceSearchResponse;
 import com.barrierfree.bf.place.dto.PublicBarrierFreeInfo;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.reactive.function.client.ClientRequest;
+import org.springframework.web.reactive.function.client.ClientResponse;
+import org.springframework.web.reactive.function.client.ExchangeFunction;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Mono;
 
 class PlaceServiceTest {
 
-  private final PlaceTestService placeTestService = Mockito.mock(PlaceTestService.class);
   private final PlaceSearchHistoryService placeSearchHistoryService =
       Mockito.mock(PlaceSearchHistoryService.class);
   private final TourBarrierFreeService tourBarrierFreeService =
       Mockito.mock(TourBarrierFreeService.class);
-  private final PlaceService service =
-      new PlaceService(null, placeTestService, placeSearchHistoryService, tourBarrierFreeService);
+  private final List<ClientRequest> capturedRequests = new ArrayList<>();
+  private ExchangeFunction exchangeFunction;
+  private PlaceService service;
+
+  @BeforeEach
+  void setUp() {
+    capturedRequests.clear();
+    exchangeFunction =
+        request -> {
+          capturedRequests.add(request);
+          return Mono.just(ClientResponse.create(HttpStatus.OK).build());
+        };
+    service = newPlaceService(exchangeFunction);
+  }
+
+  private PlaceService newPlaceService(ExchangeFunction fn) {
+    WebClient webClient = WebClient.builder().exchangeFunction(fn).build();
+    PlaceService placeService =
+        new PlaceService(webClient, placeSearchHistoryService, tourBarrierFreeService);
+    ReflectionTestUtils.setField(placeService, "googleApiKey", "test-api-key");
+    return placeService;
+  }
 
   @Test
   void usesActualCafeCategoryForRestaurantSearchResult() {
@@ -87,35 +119,227 @@ class PlaceServiceTest {
   }
 
   @Test
-  void includesWeekdayDescriptionsInPlaceDetail() {
-    GooglePlaceResponseDto.Place place = new GooglePlaceResponseDto.Place();
-    GooglePlaceResponseDto.LocalizedText displayName = new GooglePlaceResponseDto.LocalizedText();
-    GooglePlaceResponseDto.Location location = new GooglePlaceResponseDto.Location();
-    GooglePlaceResponseDto.OpeningHours openingHours = new GooglePlaceResponseDto.OpeningHours();
+  void placeDetailUsesMinimalEnterpriseFieldMaskWithoutAtmosphereFields() {
+    String detailJson =
+        """
+        {
+          "id": "place-1",
+          "displayName": {"text": "롯데월드"},
+          "formattedAddress": "서울 송파구",
+          "location": {"latitude": 37.511, "longitude": 127.098},
+          "types": ["tourist_attraction"],
+          "nationalPhoneNumber": "02-1661-2000",
+          "regularOpeningHours": {
+            "openNow": true,
+            "weekdayDescriptions": ["월요일: 오전 10:00~오후 9:00", "화요일: 오전 10:00~오후 9:00"]
+          },
+          "photos": [{"name": "places/place-1/photos/photo-1"}]
+        }
+        """;
+    PlaceService detailService =
+        newPlaceService(
+            request -> {
+              capturedRequests.add(request);
+              return Mono.just(
+                  ClientResponse.create(HttpStatus.OK)
+                      .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                      .body(detailJson)
+                      .build());
+            });
 
-    ReflectionTestUtils.setField(displayName, "text", "롯데월드");
-    ReflectionTestUtils.setField(location, "latitude", 37.511);
-    ReflectionTestUtils.setField(location, "longitude", 127.098);
-    ReflectionTestUtils.setField(openingHours, "openNow", true);
-    ReflectionTestUtils.setField(
-        openingHours,
-        "weekdayDescriptions",
-        List.of("월요일: 오전 10:00~오후 9:00", "화요일: 오전 10:00~오후 9:00"));
-    ReflectionTestUtils.setField(place, "id", "place-1");
-    ReflectionTestUtils.setField(place, "displayName", displayName);
-    ReflectionTestUtils.setField(place, "formattedAddress", "서울 송파구");
-    ReflectionTestUtils.setField(place, "location", location);
-    ReflectionTestUtils.setField(place, "regularOpeningHours", openingHours);
-
-    when(placeTestService.getPlaceDetails("place-1")).thenReturn(place);
     when(tourBarrierFreeService.findByPlaceNameAndLocation(eq("롯데월드"), any(), any()))
         .thenReturn(PublicBarrierFreeInfo.notFound());
 
-    PlaceDetailResponse response = service.getDetail("place-1");
+    PlaceDetailResponse response = detailService.getDetail("place-1", "session-123");
 
     assertThat(response.openNow()).isTrue();
     assertThat(response.weekdayDescriptions())
         .containsExactly("월요일: 오전 10:00~오후 9:00", "화요일: 오전 10:00~오후 9:00");
+    assertThat(response.phoneNumber()).isEqualTo("02-1661-2000");
+    assertThat(response.websiteUri()).isNull();
+    assertThat(response.reviewCount()).isNull();
+    assertThat(response.photoUrl()).contains("photo-1");
+
+    assertThat(capturedRequests).hasSize(1);
+    ClientRequest sent = capturedRequests.getFirst();
+    assertThat(sent.url().toString()).contains("sessionToken=session-123");
+    String fieldMask = sent.headers().getFirst("X-Goog-FieldMask");
+    assertThat(fieldMask).isNotBlank();
+    assertThat(fieldMask)
+        .doesNotContain("reviews")
+        .doesNotContain("editorialSummary")
+        .doesNotContain("generativeSummary")
+        .doesNotContain("allowsDogs")
+        .doesNotContain("parkingOptions")
+        .doesNotContain("websiteUri")
+        .doesNotContain("userRatingCount");
+  }
+
+  @Test
+  void courseCandidateSearchUsesProFieldMaskWithoutPhotosAndSkipsTourApiForCafe() {
+    String nearbyJson =
+        """
+        {
+          "places": [
+            {
+              "id": "cafe-1",
+              "displayName": {"text": "브런치 카페"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5665, "longitude": 126.9780},
+              "types": ["cafe", "restaurant", "food"],
+              "accessibilityOptions": {"wheelchairAccessibleEntrance": true}
+            }
+          ]
+        }
+        """;
+    PlaceService nearbyService =
+        newPlaceService(
+            request -> {
+              capturedRequests.add(request);
+              return Mono.just(
+                  ClientResponse.create(HttpStatus.OK)
+                      .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                      .body(nearbyJson)
+                      .build());
+            });
+
+    PlaceSearchResponse response =
+        nearbyService.searchCourseCandidates(
+            PlaceCategory.CAFE, 37.5665, 126.9780, 10000, List.of(MobilityType.WHEELCHAIR));
+
+    assertThat(response.places()).hasSize(1);
+    PlaceSearchResponse.PlaceSummary candidate = response.places().getFirst();
+    assertThat(candidate.category()).isEqualTo(PlaceCategory.CAFE);
+    assertThat(candidate.photoUrl()).isNull();
+    assertThat(candidate.photoUrls()).isEmpty();
+    assertThat(candidate.wheelchairAccessibleEntrance()).isTrue();
+
+    assertThat(capturedRequests).hasSize(1);
+    String fieldMask = capturedRequests.getFirst().headers().getFirst("X-Goog-FieldMask");
+    assertThat(fieldMask)
+        .doesNotContain("photos")
+        .doesNotContain("regularOpeningHours")
+        .doesNotContain("nationalPhoneNumber")
+        .doesNotContain("userRatingCount");
+    verify(tourBarrierFreeService, never()).findByPlaceNameAndLocation(any(), any(), any());
+  }
+
+  @Test
+  void courseCandidateSearchSupportsShoppingTypeOverrideAndSkipsTourApiWhenGoogleMatches() {
+    String nearbyJson =
+        """
+        {
+          "places": [
+            {
+              "id": "mall-1",
+              "displayName": {"text": "명동 쇼핑몰"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5665, "longitude": 126.9780},
+              "types": ["shopping_mall"],
+              "accessibilityOptions": {"wheelchairAccessibleEntrance": true}
+            }
+          ]
+        }
+        """;
+    PlaceService nearbyService =
+        newPlaceService(
+            request -> {
+              capturedRequests.add(request);
+              return Mono.just(
+                  ClientResponse.create(HttpStatus.OK)
+                      .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                      .body(nearbyJson)
+                      .build());
+            });
+
+    PlaceSearchResponse response =
+        nearbyService.searchCourseCandidates(
+            PlaceCategory.ETC,
+            List.of("shopping_mall", "department_store", "market"),
+            "쇼핑",
+            37.5665,
+            126.9780,
+            10000,
+            List.of(MobilityType.WHEELCHAIR));
+
+    assertThat(response.places()).hasSize(1);
+    assertThat(response.places().getFirst().category()).isEqualTo(PlaceCategory.ETC);
+    assertThat(response.places().getFirst().categoryLabel()).isEqualTo("쇼핑");
+    assertThat(response.places().getFirst().photoUrl()).isNull();
+    verify(tourBarrierFreeService, never()).findByPlaceNameAndLocation(any(), any(), any());
+  }
+
+  @Test
+  void courseCandidateSearchQueriesTourApiOnlyForUnmatchedTourCategories() {
+    String nearbyJson =
+        """
+        {
+          "places": [
+            {
+              "id": "tour-1",
+              "displayName": {"text": "경복궁"},
+              "formattedAddress": "서울 종로구",
+              "location": {"latitude": 37.5665, "longitude": 126.9780},
+              "types": ["tourist_attraction"],
+              "accessibilityOptions": {"wheelchairAccessibleEntrance": true}
+            },
+            {
+              "id": "tour-2",
+              "displayName": {"text": "덕수궁"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5658, "longitude": 126.9751},
+              "types": ["tourist_attraction"]
+            }
+          ]
+        }
+        """;
+    PlaceService nearbyService =
+        newPlaceService(
+            request -> {
+              capturedRequests.add(request);
+              return Mono.just(
+                  ClientResponse.create(HttpStatus.OK)
+                      .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                      .body(nearbyJson)
+                      .build());
+            });
+    when(tourBarrierFreeService.findByPlaceNameAndLocation(eq("덕수궁"), any(), any()))
+        .thenReturn(PublicBarrierFreeInfo.notFound());
+
+    nearbyService.searchCourseCandidates(
+        PlaceCategory.TOUR_CULTURE, 37.5665, 126.9780, 10000, List.of(MobilityType.WHEELCHAIR));
+
+    verify(tourBarrierFreeService, never()).findByPlaceNameAndLocation(eq("경복궁"), any(), any());
+    verify(tourBarrierFreeService, times(1)).findByPlaceNameAndLocation(eq("덕수궁"), any(), any());
+  }
+
+  @Test
+  void getPhotoIncludesPublicCacheControlHeader() {
+    PlaceService photoService =
+        newPlaceService(
+            request -> {
+              capturedRequests.add(request);
+              if (request.url().toString().contains("skipHttpRedirect=true")) {
+                return Mono.just(
+                    ClientResponse.create(HttpStatus.OK)
+                        .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .body("{\"photoUri\":\"https://lh3.googleusercontent.com/test-photo\"}")
+                        .build());
+              }
+              return Mono.just(
+                  ClientResponse.create(HttpStatus.OK)
+                      .header(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG_VALUE)
+                      .body("fake-image-bytes")
+                      .build());
+            });
+
+    ResponseEntity<byte[]> response = photoService.getPhoto("places/place-1/photos/photo-1", 800);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(response.getHeaders().getCacheControl())
+        .contains("max-age=86400")
+        .contains("public");
+    assertThat(response.getBody()).isNotEmpty();
   }
 
   @Test

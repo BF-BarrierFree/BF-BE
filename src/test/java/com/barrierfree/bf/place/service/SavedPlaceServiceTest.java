@@ -11,7 +11,6 @@ import com.barrierfree.bf.global.enums.Role;
 import com.barrierfree.bf.global.exception.CustomException;
 import com.barrierfree.bf.global.exception.ErrorCode;
 import com.barrierfree.bf.place.domain.PlaceCategory;
-import com.barrierfree.bf.place.dto.PlaceDetailResponse;
 import com.barrierfree.bf.place.dto.SavedPlaceCreateRequest;
 import com.barrierfree.bf.place.dto.SavedPlaceListCreateRequest;
 import com.barrierfree.bf.place.dto.SavedPlaceListUpdateRequest;
@@ -35,10 +34,8 @@ class SavedPlaceServiceTest {
   private final SavedPlaceRepository savedPlaceRepository =
       Mockito.mock(SavedPlaceRepository.class);
   private final UserRepository userRepository = Mockito.mock(UserRepository.class);
-  private final PlaceService placeService = Mockito.mock(PlaceService.class);
   private final SavedPlaceService service =
-      new SavedPlaceService(
-          savedPlaceListRepository, savedPlaceRepository, userRepository, placeService);
+      new SavedPlaceService(savedPlaceListRepository, savedPlaceRepository, userRepository);
 
   @Test
   void createsSavedPlaceListWithEmoji() {
@@ -122,7 +119,7 @@ class SavedPlaceServiceTest {
   }
 
   @Test
-  void refreshesSavedPlaceSnapshotWhenReadingList() {
+  void returnsStoredSavedPlaceSnapshotsWithoutExternalPlaceDetailCalls() {
     User user = User.builder().socialId("kakao-1").nickname("tester").role(Role.USER).build();
     SavedPlaceList placeList = new SavedPlaceList(user, "favorites");
     ReflectionTestUtils.setField(placeList, "id", 10L);
@@ -131,83 +128,28 @@ class SavedPlaceServiceTest {
         new SavedPlace(
             placeList,
             "place-1",
-            "old-name",
-            PlaceCategory.ETC,
-            false,
-            "old-address",
-            37.0,
-            127.0,
-            "https://example.com/old.jpg");
+            "saved-name",
+            PlaceCategory.TRANSPORTATION,
+            true,
+            "saved-address",
+            37.1,
+            127.1,
+            "https://example.com/saved.jpg");
     ReflectionTestUtils.setField(savedPlace, "id", 1L);
 
     when(userRepository.findByIdAndIsDeletedFalse(1L)).thenReturn(Optional.of(user));
     when(savedPlaceListRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(placeList));
     when(savedPlaceRepository.findAllByPlaceListIdOrderByCreatedAtDesc(10L))
         .thenReturn(List.of(savedPlace));
-    when(placeService.getDetail("place-1"))
-        .thenReturn(
-            new PlaceDetailResponse(
-                "place-1",
-                "new-name",
-                "new-address",
-                37.1,
-                127.1,
-                PlaceCategory.TRANSPORTATION,
-                PlaceCategory.TRANSPORTATION.getLabel(),
-                null,
-                null,
-                true,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                "GOOGLE_PLACES_ONLY",
-                "https://example.com/new.jpg"));
 
     SavedPlaceResponse response = service.getSavedPlaces(1L, 10L);
 
     assertThat(response.places()).hasSize(1);
-    assertThat(response.places().getFirst().name()).isEqualTo("new-name");
-    assertThat(response.places().getFirst().address()).isEqualTo("new-address");
+    assertThat(response.places().getFirst().name()).isEqualTo("saved-name");
+    assertThat(response.places().getFirst().address()).isEqualTo("saved-address");
     assertThat(response.places().getFirst().category()).isEqualTo(PlaceCategory.TRANSPORTATION);
     assertThat(response.places().getFirst().openNow()).isTrue();
-    assertThat(response.places().getFirst().photoUrl()).isEqualTo("https://example.com/new.jpg");
-  }
-
-  @Test
-  void removesSavedPlaceWhenSourcePlaceNoLongerExists() {
-    User user = User.builder().socialId("kakao-1").nickname("tester").role(Role.USER).build();
-    SavedPlaceList placeList = new SavedPlaceList(user, "favorites");
-    ReflectionTestUtils.setField(placeList, "id", 10L);
-
-    SavedPlace savedPlace =
-        new SavedPlace(
-            placeList, "place-1", "name", PlaceCategory.ETC, false, "address", 37.0, 127.0, null);
-
-    when(userRepository.findByIdAndIsDeletedFalse(1L)).thenReturn(Optional.of(user));
-    when(savedPlaceListRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(placeList));
-    when(savedPlaceRepository.findAllByPlaceListIdOrderByCreatedAtDesc(10L))
-        .thenReturn(List.of(savedPlace));
-    when(placeService.getDetail("place-1"))
-        .thenThrow(new CustomException(ErrorCode.FACILITY_NOT_FOUND));
-
-    SavedPlaceResponse response = service.getSavedPlaces(1L, 10L);
-
-    assertThat(response.places()).isEmpty();
-    verify(savedPlaceRepository).delete(savedPlace);
+    assertThat(response.places().getFirst().photoUrl()).isEqualTo("https://example.com/saved.jpg");
   }
 
   @Test

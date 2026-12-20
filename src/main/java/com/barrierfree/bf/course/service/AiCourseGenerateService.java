@@ -31,9 +31,12 @@ public class AiCourseGenerateService {
   private final PlaceService placeService;
 
   // 후보 선택은 가까운 반경부터 하지만, Google 후보 수집은 코스당 카테고리별 한 번만 합니다.
-  private static final int[] SEARCH_RADII = {2000, 5000, 10000};
+  // 모든 후보가 중심 반경 10km 원 안에 있으므로, 서로 반대편에 있는 후보를 놓치지 않도록 지름(20km)까지 폴백합니다.
+  private static final int[] SEARCH_RADII = {2000, 5000, 10000, 20000};
   private static final int COURSE_CANDIDATE_SEARCH_RADIUS = 10000;
   private static final int MAX_COURSE_CANDIDATE_SEARCHES = 5;
+  private static final List<String> SHOPPING_GOOGLE_TYPES =
+      List.of("shopping_mall", "department_store", "market");
 
   public AiCoursePreviewResponse generateCoursePreview(AiCourseGenerateRequest request) {
     List<AiCoursePlacePreview> places = new ArrayList<>();
@@ -126,8 +129,17 @@ public class AiCourseGenerateService {
       }
       searchContext.recordSearch();
       PlaceSearchResponse response =
-          placeService.searchCourseCandidates(
-              category, lat, lng, COURSE_CANDIDATE_SEARCH_RADIUS, request.mobilityTypes());
+          category == PlaceCategory.ETC && request.theme() == CourseTheme.SHOPPING
+              ? placeService.searchCourseCandidates(
+                  PlaceCategory.ETC,
+                  SHOPPING_GOOGLE_TYPES,
+                  CourseTheme.SHOPPING.getLabel(),
+                  lat,
+                  lng,
+                  COURSE_CANDIDATE_SEARCH_RADIUS,
+                  request.mobilityTypes())
+              : placeService.searchCourseCandidates(
+                  category, lat, lng, COURSE_CANDIDATE_SEARCH_RADIUS, request.mobilityTypes());
       searchContext.addCandidates(category, response.places());
     }
   }

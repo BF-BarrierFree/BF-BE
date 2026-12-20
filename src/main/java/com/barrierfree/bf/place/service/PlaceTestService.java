@@ -26,12 +26,12 @@ public class PlaceTestService {
 
   private final WebClient webClient;
 
-  private static final String BASE_FIELDS =
-      "id,displayName,formattedAddress,location,types,reviews,userRatingCount,editorialSummary,generativeSummary";
+  // Enterprise + Atmosphere 필드(reviews, editorialSummary, generativeSummary, allowsDogs,
+  // parkingOptions)는 서비스에서 사용하지 않으므로 테스트 API에서도 요청하지 않습니다.
+  private static final String BASE_FIELDS = "id,displayName,formattedAddress,location,types";
   private static final String ACCESSIBILITY_FIELDS = ",accessibilityOptions";
-  // 3. 부가 정보 필드 (전화번호, 웹사이트, 반려견, 주차, 영업시간, 사진)
   private static final String EXTRA_INFO_FIELDS =
-      ",nationalPhoneNumber,websiteUri,allowsDogs,parkingOptions,regularOpeningHours,photos";
+      ",nationalPhoneNumber,regularOpeningHours.openNow,regularOpeningHours.weekdayDescriptions,photos.name";
 
   private static final String PLACE_FIELD_MASK =
       "places."

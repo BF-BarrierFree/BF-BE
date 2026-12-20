@@ -51,10 +51,13 @@ public class PlaceController {
           Double lng,
       @Parameter(description = "bias 반경(m)", example = "500")
           @RequestParam(defaultValue = "500", required = false)
-          Integer radius) {
+          Integer radius,
+      @Parameter(description = "Google Places Autocomplete 세션 토큰 (선택)")
+          @RequestParam(required = false)
+          String sessionToken) {
     String searchKeyword = keyword != null ? keyword : input;
     PlaceAutocompleteResponse response =
-        placeService.autocomplete(searchKeyword, category, lat, lng, radius);
+        placeService.autocomplete(searchKeyword, category, lat, lng, radius, sessionToken);
     return ApiResponse.success(response, "장소 자동완성 조회 성공");
   }
 
@@ -133,8 +136,11 @@ public class PlaceController {
   @Operation(summary = "장소 상세조회", description = "검색 결과의 placeId를 기준으로 상세 정보를 조회합니다.")
   public ApiResponse<PlaceDetailResponse> detail(
       @Parameter(description = "장소 ID", example = "ChIJgf4OJaelfDURmDvA_sHyPUM") @PathVariable
-          String placeId) {
-    PlaceDetailResponse response = placeService.getDetail(placeId);
+          String placeId,
+      @Parameter(description = "Google Places Autocomplete 세션 토큰 (선택)")
+          @RequestParam(required = false)
+          String sessionToken) {
+    PlaceDetailResponse response = placeService.getDetail(placeId, sessionToken);
     return ApiResponse.success(response, "장소 상세조회에 성공했습니다.");
   }
 

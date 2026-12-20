@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -114,6 +115,95 @@ class AiCourseGenerateServiceTest {
                 CourseDuration.HALF_DAY));
 
     assertThat(preview.places()).hasSize(3);
+  }
+
+  @Test
+  void supportsShoppingThemeWithDedicatedGoogleShoppingTypes() {
+    double lat = CourseRegion.SEOUL.getCenterLat();
+    double lng = CourseRegion.SEOUL.getCenterLng();
+    when(placeService.searchCourseCandidates(
+            eq(PlaceCategory.ETC),
+            eq(List.of("shopping_mall", "department_store", "market")),
+            eq("쇼핑"),
+            anyDouble(),
+            anyDouble(),
+            anyInt(),
+            anyList()))
+        .thenReturn(
+            new PlaceSearchResponse(
+                List.of(place("mall-1", PlaceCategory.ETC, lat, lng)), null, false));
+    when(placeService.searchCourseCandidates(
+            any(PlaceCategory.class), anyDouble(), anyDouble(), anyInt(), anyList()))
+        .thenAnswer(
+            invocation -> {
+              PlaceCategory category = invocation.getArgument(0);
+              return new PlaceSearchResponse(
+                  List.of(place(category + "-1", category, lat, lng)), null, false);
+            });
+
+    var preview =
+        service.generateCoursePreview(
+            new AiCourseGenerateRequest(
+                CourseRegion.SEOUL,
+                CourseCompanion.FRIENDS,
+                List.of(),
+                CourseTheme.SHOPPING,
+                CourseDuration.HALF_DAY));
+
+    assertThat(preview.places()).hasSize(3);
+    assertThat(preview.places().getFirst().placeId()).isEqualTo("mall-1");
+    verify(placeService, times(1))
+        .searchCourseCandidates(
+            eq(PlaceCategory.ETC),
+            eq(List.of("shopping_mall", "department_store", "market")),
+            eq("쇼핑"),
+            anyDouble(),
+            anyDouble(),
+            anyInt(),
+            anyList());
+  }
+
+  @Test
+  void selectsCandidateAcrossOppositeSidesOfSearchCircleWithoutExtraApiCalls() {
+    double centerLat = CourseRegion.SEOUL.getCenterLat();
+    double centerLng = CourseRegion.SEOUL.getCenterLng();
+    // ~7km north vs ~7km south of center (~14km apart, both inside 10km search radius)
+    when(placeService.searchCourseCandidates(
+            eq(PlaceCategory.PARK_TRAIL), anyDouble(), anyDouble(), anyInt(), anyList()))
+        .thenReturn(
+            new PlaceSearchResponse(
+                List.of(
+                    place("park-north", PlaceCategory.PARK_TRAIL, centerLat + 0.063, centerLng)),
+                null,
+                false));
+    when(placeService.searchCourseCandidates(
+            eq(PlaceCategory.FOOD), anyDouble(), anyDouble(), anyInt(), anyList()))
+        .thenReturn(
+            new PlaceSearchResponse(
+                List.of(place("food-south", PlaceCategory.FOOD, centerLat - 0.063, centerLng)),
+                null,
+                false));
+    when(placeService.searchCourseCandidates(
+            eq(PlaceCategory.CAFE), anyDouble(), anyDouble(), anyInt(), anyList()))
+        .thenReturn(
+            new PlaceSearchResponse(
+                List.of(place("cafe-south", PlaceCategory.CAFE, centerLat - 0.064, centerLng)),
+                null,
+                false));
+
+    var preview =
+        service.generateCoursePreview(
+            new AiCourseGenerateRequest(
+                CourseRegion.SEOUL,
+                CourseCompanion.ALONE,
+                List.of(),
+                CourseTheme.NATURE_HEALING,
+                CourseDuration.HALF_DAY));
+
+    assertThat(preview.places()).hasSize(3);
+    verify(placeService, times(3))
+        .searchCourseCandidates(
+            any(PlaceCategory.class), anyDouble(), anyDouble(), anyInt(), anyList());
   }
 
   private PlaceSearchResponse.PlaceSummary place(

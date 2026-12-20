@@ -11,6 +11,7 @@ public enum ErrorCode {
   // --- 공통 에러 (Global) ---
   INVALID_INPUT_VALUE(HttpStatus.BAD_REQUEST, "G001", "잘못된 입력값입니다."),
   INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "G002", "서버 내부 오류가 발생했습니다."),
+  HANDLE_ACCESS_DENIED(HttpStatus.FORBIDDEN, "G003", "접근 권한이 없습니다."),
 
   // --- 유저 및 온보딩 관련 에러 (User) ---
   USER_NOT_FOUND(HttpStatus.NOT_FOUND, "U001", "사용자 정보를 찾을 수 없습니다."),
