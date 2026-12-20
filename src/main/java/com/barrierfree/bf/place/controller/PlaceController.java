@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -64,6 +65,7 @@ public class PlaceController {
   @GetMapping("/search")
   @Operation(summary = "장소 검색", description = "키워드로 장소를 검색합니다. 카테고리칩 검색은 /category-search를 사용합니다.")
   public ApiResponse<PlaceSearchResponse> search(
+      @Parameter(hidden = true) @AuthenticationPrincipal Long userId,
       @Parameter(description = "검색어", example = "롯데") @RequestParam(required = false)
           String keyword,
       @Parameter(description = "keyword alias", example = "롯데") @RequestParam(required = false)
@@ -89,6 +91,7 @@ public class PlaceController {
     List<FacilityType> parsedFacilities = parseFacilities(facilities);
     PlaceSearchResponse response =
         placeService.search(
+            userId,
             searchKeyword,
             null,
             lat,
@@ -159,25 +162,28 @@ public class PlaceController {
   @GetMapping("/search-histories")
   @Operation(summary = "최근 장소 검색 기록 조회", description = "최근 검색한 장소 기록 목록을 조회합니다.")
   public ApiResponse<PlaceSearchHistoryResponse> getSearchHistories(
+      @Parameter(hidden = true) @AuthenticationPrincipal Long userId,
       @Parameter(description = "조회할 검색 기록 수", example = "10")
           @RequestParam(defaultValue = "10", required = false)
           Integer size) {
-    PlaceSearchHistoryResponse response = placeSearchHistoryService.getRecent(size);
+    PlaceSearchHistoryResponse response = placeSearchHistoryService.getRecent(userId, size);
     return ApiResponse.success(response, "최근 장소 검색 기록 조회 성공");
   }
 
   @DeleteMapping("/search-histories")
   @Operation(summary = "최근 장소 검색 기록 전체 삭제", description = "저장된 장소 검색 기록을 모두 삭제합니다.")
-  public ApiResponse<?> deleteSearchHistories() {
-    placeSearchHistoryService.deleteAll();
+  public ApiResponse<?> deleteSearchHistories(
+      @Parameter(hidden = true) @AuthenticationPrincipal Long userId) {
+    placeSearchHistoryService.deleteAll(userId);
     return ApiResponse.successWithNoContent();
   }
 
   @DeleteMapping("/search-histories/{historyId}")
   @Operation(summary = "최근 장소 검색 기록 단건 삭제", description = "지정한 장소 검색 기록을 삭제합니다.")
   public ApiResponse<?> deleteSearchHistory(
+      @Parameter(hidden = true) @AuthenticationPrincipal Long userId,
       @Parameter(description = "검색 기록 ID", example = "1") @PathVariable Long historyId) {
-    placeSearchHistoryService.delete(historyId);
+    placeSearchHistoryService.delete(userId, historyId);
     return ApiResponse.successWithNoContent();
   }
 

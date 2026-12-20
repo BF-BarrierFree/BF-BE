@@ -81,7 +81,7 @@ public class ReviewController {
         schema =
             @Schema(
                 type = "string",
-                allowableValues = {"createdAt,desc", "createdAt,asc"}))
+                allowableValues = {"createdAt,desc", "createdAt,asc", "helpfulCount,desc"}))
   })
   @GetMapping("/reviews")
   public ApiResponse<Page<ReviewResponse>> getAllReviews(
@@ -148,7 +148,7 @@ public class ReviewController {
         schema =
             @Schema(
                 type = "string",
-                allowableValues = {"createdAt,desc", "createdAt,asc"}))
+                allowableValues = {"createdAt,desc", "createdAt,asc", "helpfulCount,desc"}))
   })
   @GetMapping("/places/{placeId}/reviews")
   public ApiResponse<Page<ReviewResponse>> getPlaceReviews(

@@ -256,6 +256,21 @@ public class PlaceService {
       String pageToken,
       List<MobilityType> userTypes,
       List<FacilityType> facilities) {
+    return search(
+        null, keyword, categoryValue, lat, lng, radius, pageSize, pageToken, userTypes, facilities);
+  }
+
+  public PlaceSearchResponse search(
+      Long userId,
+      String keyword,
+      String categoryValue,
+      Double lat,
+      Double lng,
+      Integer radius,
+      Integer pageSize,
+      String pageToken,
+      List<MobilityType> userTypes,
+      List<FacilityType> facilities) {
     validateKeyword(keyword);
     PlaceCategory category = PlaceCategory.from(categoryValue);
     int normalizedPageSize = normalizePageSize(pageSize);
@@ -296,8 +311,8 @@ public class PlaceService {
                 .limit(normalizedPageSize)
                 .toList();
 
-    if (pageToken == null || pageToken.isBlank()) {
-      placeSearchHistoryService.save(keyword, category, lat, lng, radius);
+    if (userId != null && (pageToken == null || pageToken.isBlank())) {
+      placeSearchHistoryService.save(userId, keyword, category, lat, lng, radius);
     }
 
     String nextPageToken = googleResponse == null ? null : googleResponse.getNextPageToken();
