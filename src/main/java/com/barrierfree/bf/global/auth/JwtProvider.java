@@ -19,6 +19,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class JwtProvider {
 
+  private static final String RETIRED_DEFAULT_SECRET =
+      "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+  private static final int MIN_SECRET_KEY_BYTES = 32;
+
   @Value("${jwt.secret}")
   private String secretKeyString;
 
@@ -32,8 +36,22 @@ public class JwtProvider {
 
   @PostConstruct
   public void init() {
-    // Base64로 인코딩된 문자열을 바이트 배열로 변환하여 안전한 SecretKey 객체 생성
-    byte[] keyBytes = Decoders.BASE64.decode(secretKeyString);
+    if (secretKeyString == null || secretKeyString.isBlank()) {
+      throw new IllegalStateException("JWT_SECRET must be configured and non-blank.");
+    }
+    String trimmed = secretKeyString.trim();
+    if (RETIRED_DEFAULT_SECRET.equals(trimmed)) {
+      throw new IllegalStateException("JWT_SECRET must not use the retired default secret.");
+    }
+    byte[] keyBytes;
+    try {
+      keyBytes = Decoders.BASE64.decode(trimmed);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException("JWT_SECRET must be a valid Base64-encoded key.", e);
+    }
+    if (keyBytes.length < MIN_SECRET_KEY_BYTES) {
+      throw new IllegalStateException("JWT_SECRET must decode to at least 32 bytes.");
+    }
     this.secretKey = Keys.hmacShaKeyFor(keyBytes);
   }
 

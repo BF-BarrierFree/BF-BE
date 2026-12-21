@@ -44,6 +44,35 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
       @Param("hasFacilities") boolean hasFacilities,
       Pageable pageable);
 
+  @Query(
+      value =
+          "SELECT r FROM Review r "
+              + "WHERE r.isDeleted = false "
+              + "AND (:placeId IS NULL OR r.placeId = :placeId) "
+              + "AND (:category IS NULL OR r.category = :category) "
+              + "AND (:region IS NULL OR r.region = :region OR r.region LIKE CONCAT(:region, ' %')) "
+              + "AND (:hasMobilities = false OR EXISTS (SELECT 1 FROM r.mobilities m WHERE m IN :mobilities)) "
+              + "AND (:hasFacilities = false OR EXISTS (SELECT 1 FROM r.facilities f WHERE f IN :facilities)) "
+              + "ORDER BY (SELECT COUNT(rh) FROM ReviewHelpful rh WHERE rh.review = r) DESC, r.createdAt DESC",
+      countQuery =
+          "SELECT COUNT(r) FROM Review r "
+              + "WHERE r.isDeleted = false "
+              + "AND (:placeId IS NULL OR r.placeId = :placeId) "
+              + "AND (:category IS NULL OR r.category = :category) "
+              + "AND (:region IS NULL OR r.region = :region OR r.region LIKE CONCAT(:region, ' %')) "
+              + "AND (:hasMobilities = false OR EXISTS (SELECT 1 FROM r.mobilities m WHERE m IN :mobilities)) "
+              + "AND (:hasFacilities = false OR EXISTS (SELECT 1 FROM r.facilities f WHERE f IN :facilities))")
+  @EntityGraph(attributePaths = "user")
+  Page<Review> findFilteredReviewsOrderByHelpfulCount(
+      @Param("placeId") String placeId,
+      @Param("category") PlaceCategory category,
+      @Param("region") String region,
+      @Param("mobilities") List<MobilityType> mobilities,
+      @Param("hasMobilities") boolean hasMobilities,
+      @Param("facilities") List<FacilityType> facilities,
+      @Param("hasFacilities") boolean hasFacilities,
+      Pageable pageable);
+
   /**
    * 2. [하이브리드 - 통계] 특정 장소의 접근성 시설 카운트 - DB 단에서 GROUP BY와 COUNT 연산을 끝내고 바로 DTO로 매핑하여 응답 속도를 극대화합니다.
    */

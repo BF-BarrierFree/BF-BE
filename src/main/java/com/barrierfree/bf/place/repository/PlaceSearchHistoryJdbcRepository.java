@@ -23,6 +23,7 @@ public class PlaceSearchHistoryJdbcRepository {
         """
         create table if not exists place_search_history (
           id bigserial primary key,
+          user_id bigint,
           keyword varchar(255) not null,
           category varchar(50) not null,
           latitude double precision,
@@ -33,18 +34,36 @@ public class PlaceSearchHistoryJdbcRepository {
         """);
     jdbcTemplate.execute(
         """
+        alter table place_search_history
+        add column if not exists user_id bigint
+        """);
+    jdbcTemplate.execute(
+        """
         create index if not exists idx_place_search_history_created_at
         on place_search_history (created_at desc)
+        """);
+    jdbcTemplate.execute(
+        """
+        create index if not exists idx_place_search_history_user_created_at
+        on place_search_history (user_id, created_at desc)
         """);
   }
 
   public void save(
-      String keyword, PlaceCategory category, Double latitude, Double longitude, Integer radius) {
+      Long userId,
+      String keyword,
+      PlaceCategory category,
+      Double latitude,
+      Double longitude,
+      Integer radius) {
+    jdbcTemplate.update(
+        "delete from place_search_history where user_id = ? and keyword = ?", userId, keyword);
     jdbcTemplate.update(
         """
-        insert into place_search_history (keyword, category, latitude, longitude, radius)
-        values (?, ?, ?, ?, ?)
+        insert into place_search_history (user_id, keyword, category, latitude, longitude, radius)
+        values (?, ?, ?, ?, ?, ?)
         """,
+        userId,
         keyword,
         category.name(),
         latitude,
@@ -52,24 +71,27 @@ public class PlaceSearchHistoryJdbcRepository {
         radius);
   }
 
-  public List<PlaceSearchHistoryResponse.SearchHistory> findRecent(int size) {
+  public List<PlaceSearchHistoryResponse.SearchHistory> findRecentByUserId(Long userId, int size) {
     return jdbcTemplate.query(
         """
         select id, keyword, category, latitude, longitude, radius, created_at
         from place_search_history
+        where user_id = ?
         order by created_at desc
         limit ?
         """,
         this::mapRow,
+        userId,
         size);
   }
 
-  public void deleteById(Long historyId) {
-    jdbcTemplate.update("delete from place_search_history where id = ?", historyId);
+  public void deleteByIdAndUserId(Long historyId, Long userId) {
+    jdbcTemplate.update(
+        "delete from place_search_history where id = ? and user_id = ?", historyId, userId);
   }
 
-  public void deleteAll() {
-    jdbcTemplate.update("delete from place_search_history");
+  public void deleteAllByUserId(Long userId) {
+    jdbcTemplate.update("delete from place_search_history where user_id = ?", userId);
   }
 
   private PlaceSearchHistoryResponse.SearchHistory mapRow(ResultSet rs, int rowNum)

@@ -3,12 +3,16 @@ package com.barrierfree.bf.course.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.barrierfree.bf.course.dto.CourseCreateRequest;
+import com.barrierfree.bf.course.dto.CourseResponse;
+import com.barrierfree.bf.course.dto.CourseUpdateRequest;
 import com.barrierfree.bf.course.entity.Course;
+import com.barrierfree.bf.course.entity.CoursePlace;
 import com.barrierfree.bf.course.repository.CourseRepository;
 import com.barrierfree.bf.global.enums.Role;
 import com.barrierfree.bf.global.exception.CustomException;
@@ -24,6 +28,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class CourseServiceTest {
 
@@ -66,5 +71,53 @@ class CourseServiceTest {
     verify(savedPlaceRepository).findByIdAndPlaceListUserId(11L, 1L);
     verify(savedPlaceRepository, never()).findById(11L);
     verify(courseRepository, never()).save(any(Course.class));
+  }
+
+  @Test
+  void updatesAiGeneratedCourseUsingExistingCoursePlaceSnapshotsAndReusesUnchangedLegDistance() {
+    User owner = User.builder().socialId("kakao-1").nickname("owner").role(Role.USER).build();
+    Course aiCourse = Course.builder().user(owner).title("기존 AI 코스").isAiGenerated(true).build();
+    CoursePlace stop1 =
+        CoursePlace.builder()
+            .sequence(0)
+            .originalPlaceId("google-1")
+            .name("경복궁")
+            .category(PlaceCategory.TOUR_CULTURE)
+            .address("서울 종로구")
+            .latitude(37.5796)
+            .longitude(126.9770)
+            .distanceToNext("650m")
+            .movingTip("팁")
+            .build();
+    CoursePlace stop2 =
+        CoursePlace.builder()
+            .sequence(1)
+            .originalPlaceId("google-2")
+            .name("삼청동 카페")
+            .category(PlaceCategory.CAFE)
+            .address("서울 종로구")
+            .latitude(37.5826)
+            .longitude(126.9830)
+            .distanceToNext(null)
+            .movingTip("팁")
+            .build();
+    ReflectionTestUtils.setField(stop1, "id", 101L);
+    ReflectionTestUtils.setField(stop2, "id", 102L);
+    aiCourse.addPlace(stop1);
+    aiCourse.addPlace(stop2);
+
+    when(courseRepository.findByIdAndUserIdWithPlaces(5L, 1L)).thenReturn(Optional.of(aiCourse));
+    when(savedPlaceRepository.findByIdAndPlaceListUserId(101L, 1L)).thenReturn(Optional.empty());
+    when(savedPlaceRepository.findByIdAndPlaceListUserId(102L, 1L)).thenReturn(Optional.empty());
+
+    CourseResponse updated =
+        service.updateCourse(1L, 5L, new CourseUpdateRequest("수정된 AI 코스", List.of(101L, 102L)));
+
+    assertThat(updated.title()).isEqualTo("수정된 AI 코스");
+    assertThat(updated.places()).hasSize(2);
+    assertThat(updated.places().getFirst().name()).isEqualTo("경복궁");
+    assertThat(updated.places().getFirst().distanceToNext()).isEqualTo("650m");
+    verify(orsRouteService, never())
+        .getWheelchairRoute(anyDouble(), anyDouble(), anyDouble(), anyDouble());
   }
 }

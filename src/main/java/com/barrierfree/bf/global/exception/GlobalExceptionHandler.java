@@ -4,10 +4,16 @@ import com.barrierfree.bf.global.response.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Slf4j
 @RestControllerAdvice // 프로젝트 전역에서 발생하는 예외를 잡는 어노테이션
@@ -51,6 +57,45 @@ public class GlobalExceptionHandler {
 
     return ResponseEntity.status(errorCode.getStatus())
         .body(ApiResponse.error(errorCode.getCode(), errorMessage));
+  }
+
+  /** 필수 파라미터 누락, 타입 불일치, 잘못된 JSON 요청 본문 등 클라이언트 입력 오류 처리 */
+  @ExceptionHandler({
+    MissingServletRequestParameterException.class,
+    MethodArgumentTypeMismatchException.class,
+    HttpMessageNotReadableException.class
+  })
+  protected ResponseEntity<ApiResponse<?>> handleBadRequestExceptions(Exception e) {
+    log.warn("BadRequestException: {}", e.getMessage());
+    ErrorCode errorCode = ErrorCode.INVALID_INPUT_VALUE;
+    return ResponseEntity.status(errorCode.getStatus())
+        .body(ApiResponse.error(errorCode.getCode(), errorCode.getMessage()));
+  }
+
+  @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+  protected ResponseEntity<ApiResponse<?>> handleMethodNotSupported(
+      HttpRequestMethodNotSupportedException e) {
+    log.warn("MethodNotSupported: {}", e.getMessage());
+    ErrorCode errorCode = ErrorCode.METHOD_NOT_ALLOWED;
+    return ResponseEntity.status(errorCode.getStatus())
+        .body(ApiResponse.error(errorCode.getCode(), errorCode.getMessage()));
+  }
+
+  @ExceptionHandler(NoResourceFoundException.class)
+  protected ResponseEntity<ApiResponse<?>> handleNoResourceFound(NoResourceFoundException e) {
+    log.warn("NoResourceFound: {}", e.getMessage());
+    ErrorCode errorCode = ErrorCode.RESOURCE_NOT_FOUND;
+    return ResponseEntity.status(errorCode.getStatus())
+        .body(ApiResponse.error(errorCode.getCode(), errorCode.getMessage()));
+  }
+
+  @ExceptionHandler(MaxUploadSizeExceededException.class)
+  protected ResponseEntity<ApiResponse<?>> handleMaxUploadSizeExceeded(
+      MaxUploadSizeExceededException e) {
+    log.warn("MaxUploadSizeExceeded: {}", e.getMessage());
+    ErrorCode errorCode = ErrorCode.FILE_SIZE_EXCEEDED;
+    return ResponseEntity.status(errorCode.getStatus())
+        .body(ApiResponse.error(errorCode.getCode(), errorCode.getMessage()));
   }
 
   /** 데이터베이스 제약 조건 위반 시 처리 (unique constraint 등) 닉네임 중복 등 트랜잭션 커밋 시점에 발생하는 제약 조건 위반을 처리합니다. */

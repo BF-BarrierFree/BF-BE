@@ -3,7 +3,6 @@ package com.barrierfree.bf.place.service;
 import com.barrierfree.bf.global.exception.CustomException;
 import com.barrierfree.bf.global.exception.ErrorCode;
 import com.barrierfree.bf.place.domain.PlaceCategory;
-import com.barrierfree.bf.place.dto.PlaceDetailResponse;
 import com.barrierfree.bf.place.dto.SavedPlaceCreateRequest;
 import com.barrierfree.bf.place.dto.SavedPlaceListCreateRequest;
 import com.barrierfree.bf.place.dto.SavedPlaceListResponse;
@@ -27,7 +26,6 @@ public class SavedPlaceService {
   private final SavedPlaceListRepository savedPlaceListRepository;
   private final SavedPlaceRepository savedPlaceRepository;
   private final UserRepository userRepository;
-  private final PlaceService placeService;
 
   @Value("${google.places.api-key}")
   private String googleApiKey;
@@ -105,13 +103,13 @@ public class SavedPlaceService {
     return toPlaceSummary(savedPlaceRepository.save(savedPlace));
   }
 
-  @Transactional
+  @Transactional(readOnly = true)
   public SavedPlaceResponse getSavedPlaces(Long userId, Long listId) {
     SavedPlaceList placeList = findPlaceList(userId, listId);
+    // 저장된 목록 조회는 저장 패널/모달/코스 수정에서 목록 수만큼 반복 호출되므로
+    // Google Place Details를 N+1로 재호출하지 않고 DB 스냅샷을 반환합니다.
     return new SavedPlaceResponse(
         savedPlaceRepository.findAllByPlaceListIdOrderByCreatedAtDesc(placeList.getId()).stream()
-            .map(this::refreshSavedPlace)
-            .filter(savedPlace -> savedPlace != null)
             .map(this::toPlaceSummary)
             .toList());
   }
@@ -123,27 +121,6 @@ public class SavedPlaceService {
             .findByIdAndPlaceListIdAndPlaceListUserId(savedPlaceId, listId, userId)
             .orElseThrow(() -> new CustomException(ErrorCode.INVALID_INPUT_VALUE));
     savedPlaceRepository.delete(savedPlace);
-  }
-
-  private SavedPlace refreshSavedPlace(SavedPlace savedPlace) {
-    try {
-      PlaceDetailResponse latest = placeService.getDetail(savedPlace.getPlaceId());
-      savedPlace.updateSnapshot(
-          latest.name(),
-          latest.category(),
-          latest.openNow(),
-          latest.address(),
-          latest.lat(),
-          latest.lng(),
-          normalizePhotoUrl(latest.photoUrl()));
-      return savedPlace;
-    } catch (CustomException exception) {
-      if (exception.getErrorCode() == ErrorCode.FACILITY_NOT_FOUND) {
-        savedPlaceRepository.delete(savedPlace);
-        return null;
-      }
-      return savedPlace;
-    }
   }
 
   private User findUser(Long userId) {

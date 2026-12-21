@@ -71,9 +71,14 @@ public class SecurityConfig {
                     // OPTIONS 요청(Preflight) 항상 허용 (가장 중요)
                     .requestMatchers(HttpMethod.OPTIONS, "/**")
                     .permitAll()
-                    // 로그아웃은 인증 필요 (더 구체적인 규칙이므로 /api/v1/auth/** 보다 먼저 배치)
+                    // 폐기된 개발용 테스트 로그인 경로는 모든 권한에서 차단합니다.
+                    .requestMatchers("/api/v1/auth/test-login")
+                    .denyAll()
+                    // 로그아웃은 인증 필요
                     .requestMatchers("/api/v1/auth/logout")
                     .authenticated()
+                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/kakao/login")
+                    .permitAll()
                     .requestMatchers(
                         HttpMethod.GET,
                         "/api/v1/places/**",
@@ -84,9 +89,12 @@ public class SecurityConfig {
                         "/api/v1/terms/**",
                         "/api/v1/policies",
                         "/api/v1/policies/**",
-                        "/api/v1/users/check-nickname")
+                        "/api/v1/users/check-nickname",
+                        "/api/v1/taxis/centers/nearby")
                     .permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/v1/terms")
+                    .hasAuthority("ROLE_ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/v1/taxis/centers/sync")
                     .hasAuthority("ROLE_ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/v1/notices", "/api/v1/notices/**")
                     .hasAuthority("ROLE_ADMIN")
@@ -104,14 +112,15 @@ public class SecurityConfig {
                     .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/v1/inquiries/my", "/api/v1/inquiries/*")
                     .hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
+                    // 외부 API 호출을 수행하는 테스트 엔드포인트는 운영에서 공개하지 않습니다.
+                    .requestMatchers("/api/v1/test/places/**", "/api/v1/routes/test/**")
+                    .hasAuthority("ROLE_ADMIN")
                     // 헬스체크 및 기타 공용 경로는 인증 없이 접근 허용
                     .requestMatchers(
                         "/",
                         "/api/health",
-                        "/api/v1/auth/**",
                         "/swagger-ui/**",
                         "/v3/api-docs/**",
-                        "/api/v1/test/places/**",
                         "/api/v1/routes/**", // 로그인 없어도 가능한 기능이라 열어둠.
                         "/api/v1/test/mobility/**" // 교통약자 이동지원 테스트 API
                         )

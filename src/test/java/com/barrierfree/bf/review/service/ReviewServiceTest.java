@@ -264,4 +264,39 @@ class ReviewServiceTest {
     assertThat(review.isDeleted()).isFalse();
     verifyNoInteractions(images, embeddings);
   }
+
+  @Test
+  void supportsHelpfulCountSortOnFilteredReviewLists() {
+    Pageable helpfulPageable = PageRequest.of(0, 10, Sort.by("helpfulCount").descending());
+    Pageable expectedUnsorted = PageRequest.of(0, 10, Sort.unsorted());
+    when(reviews.findFilteredReviewsOrderByHelpfulCount(
+            eq("place"),
+            isNull(),
+            isNull(),
+            anyList(),
+            eq(false),
+            anyList(),
+            eq(false),
+            eq(expectedUnsorted)))
+        .thenReturn(new PageImpl<>(List.of(review), expectedUnsorted, 1));
+    when(helpfuls.countByReviewIds(List.of(10L))).thenReturn(List.of());
+
+    Page<ReviewResponse> result =
+        service.getPlaceReviews("place", null, null, null, null, helpfulPageable);
+
+    assertThat(result.getContent()).hasSize(1);
+    verify(reviews)
+        .findFilteredReviewsOrderByHelpfulCount(
+            eq("place"),
+            isNull(),
+            isNull(),
+            anyList(),
+            eq(false),
+            anyList(),
+            eq(false),
+            eq(expectedUnsorted));
+    verify(reviews, never())
+        .findFilteredReviews(
+            any(), any(), any(), anyList(), anyBoolean(), anyList(), anyBoolean(), any());
+  }
 }
