@@ -351,7 +351,9 @@ public class PlaceService {
     requestBody.put("languageCode", "ko");
     requestBody.put("regionCode", "KR");
     requestBody.put("rankPreference", "DISTANCE");
-    if (!hasTypeOverride && (category == PlaceCategory.FOOD || category == PlaceCategory.CAFE)) {
+    boolean usedPrimaryTypes =
+        !hasTypeOverride && (category == PlaceCategory.FOOD || category == PlaceCategory.CAFE);
+    if (usedPrimaryTypes) {
       requestBody.put("includedPrimaryTypes", targetGoogleTypes);
     } else {
       requestBody.put("includedTypes", targetGoogleTypes);
@@ -361,14 +363,45 @@ public class PlaceService {
 
     GooglePlaceResponseDto googleResponse =
         requestGoogleNearbySearch(requestBody, COURSE_CANDIDATE_FIELD_MASK);
-    if (googleResponse == null || googleResponse.getPlaces() == null) {
+    List<GooglePlaceResponseDto.Place> rawPlaces =
+        googleResponse == null || googleResponse.getPlaces() == null
+            ? List.of()
+            : googleResponse.getPlaces();
+    // 음식점/카페의 primaryType이 세부 타입(korean_restaurant 등)으로 잡혀 결과가 부족하면 includedTypes로 1회 보완합니다.
+    if (usedPrimaryTypes && rawPlaces.size() < 6) {
+      Map<String, Object> fallbackBody = new HashMap<>(requestBody);
+      fallbackBody.remove("includedPrimaryTypes");
+      fallbackBody.put("includedTypes", targetGoogleTypes);
+      GooglePlaceResponseDto fallbackResponse =
+          requestGoogleNearbySearch(fallbackBody, COURSE_CANDIDATE_FIELD_MASK);
+      if (fallbackResponse != null && fallbackResponse.getPlaces() != null) {
+        List<GooglePlaceResponseDto.Place> merged = new ArrayList<>(rawPlaces);
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
+        rawPlaces.forEach(
+            p -> {
+              if (p.getId() != null) {
+                seenIds.add(p.getId());
+              }
+            });
+        for (GooglePlaceResponseDto.Place candidate : fallbackResponse.getPlaces()) {
+          if (merged.size() >= GOOGLE_NEARBY_MAX_RESULT_COUNT) {
+            break;
+          }
+          if (candidate.getId() == null || seenIds.add(candidate.getId())) {
+            merged.add(candidate);
+          }
+        }
+        rawPlaces = merged;
+      }
+    }
+    if (rawPlaces.isEmpty()) {
       return new PlaceSearchResponse(List.of(), null, false);
     }
 
     List<PlaceSearchResponse.PlaceSummary> places = new ArrayList<>();
     int publicLookupCount = 0;
     boolean tourApiRelevantCategory = isTourApiRelevantCourseCategory(category);
-    for (GooglePlaceResponseDto.Place place : googleResponse.getPlaces()) {
+    for (GooglePlaceResponseDto.Place place : rawPlaces) {
       if (places.size() >= GOOGLE_NEARBY_MAX_RESULT_COUNT) {
         break;
       }
@@ -386,7 +419,7 @@ public class PlaceService {
               hasTypeOverride ? categoryLabelOverride : null,
               lookupPublic,
               publicInfoCache);
-      if (isWithinSearchArea(summary, lat, lng, radius)) {
+      if (isLatitude(summary.lat()) && isLongitude(summary.lng())) {
         places.add(summary);
       }
     }
@@ -752,10 +785,7 @@ public class PlaceService {
       String categoryLabelOverride,
       boolean lookupPublicInfo,
       Map<String, PublicBarrierFreeInfo> publicInfoCache) {
-    PlaceCategory resolvedCategory =
-        categoryLabelOverride != null
-            ? requestedCategory
-            : resolveCourseCandidateCategory(place, requestedCategory);
+    PlaceCategory resolvedCategory = requestedCategory;
     String categoryLabel =
         categoryLabelOverride != null && !categoryLabelOverride.isBlank()
             ? categoryLabelOverride
@@ -810,16 +840,6 @@ public class PlaceService {
         resolveAccessibilityDataSource(publicInfo, lookupPublicInfo),
         null,
         List.of());
-  }
-
-  private PlaceCategory resolveCourseCandidateCategory(
-      GooglePlaceResponseDto.Place place, PlaceCategory requestedCategory) {
-    if (requestedCategory == PlaceCategory.CAFE
-        && place.getTypes() != null
-        && place.getTypes().stream().anyMatch(PlaceCategory.CAFE.getGoogleTypes()::contains)) {
-      return PlaceCategory.CAFE;
-    }
-    return resolveResponseCategory(place, requestedCategory);
   }
 
   private PlaceSearchResponse.PlaceSummary toPlaceSummary(

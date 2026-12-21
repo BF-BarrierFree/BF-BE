@@ -183,11 +183,46 @@ class PlaceServiceTest {
           "places": [
             {
               "id": "cafe-1",
-              "displayName": {"text": "브런치 카페"},
+              "displayName": {"text": "브런치 카페 1"},
               "formattedAddress": "서울 중구",
               "location": {"latitude": 37.5665, "longitude": 126.9780},
               "types": ["cafe", "restaurant", "food"],
               "accessibilityOptions": {"wheelchairAccessibleEntrance": true}
+            },
+            {
+              "id": "cafe-2",
+              "displayName": {"text": "브런치 카페 2"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5666, "longitude": 126.9781},
+              "types": ["cafe"]
+            },
+            {
+              "id": "cafe-3",
+              "displayName": {"text": "브런치 카페 3"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5667, "longitude": 126.9782},
+              "types": ["cafe"]
+            },
+            {
+              "id": "cafe-4",
+              "displayName": {"text": "브런치 카페 4"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5668, "longitude": 126.9783},
+              "types": ["cafe"]
+            },
+            {
+              "id": "cafe-5",
+              "displayName": {"text": "브런치 카페 5"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5669, "longitude": 126.9784},
+              "types": ["cafe"]
+            },
+            {
+              "id": "cafe-6",
+              "displayName": {"text": "브런치 카페 6"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5670, "longitude": 126.9785},
+              "types": ["cafe"]
             }
           ]
         }
@@ -207,7 +242,7 @@ class PlaceServiceTest {
         nearbyService.searchCourseCandidates(
             PlaceCategory.CAFE, 37.5665, 126.9780, 10000, List.of(MobilityType.WHEELCHAIR));
 
-    assertThat(response.places()).hasSize(1);
+    assertThat(response.places()).hasSize(6);
     PlaceSearchResponse.PlaceSummary candidate = response.places().getFirst();
     assertThat(candidate.category()).isEqualTo(PlaceCategory.CAFE);
     assertThat(candidate.photoUrl()).isNull();
@@ -391,6 +426,65 @@ class PlaceServiceTest {
     assertThat(summary.photoUrls().getFirst()).isEqualTo(summary.photoUrl());
     assertThat(summary.photoUrls().getLast()).contains("photo-7");
     verify(tourBarrierFreeService, never()).findByPlaceNameAndLocation(any(), any(), any());
+  }
+
+  @Test
+  void courseCandidateSearchFallsBackToIncludedTypesAndPreservesRequestedFoodCategory() {
+    String sparsePrimaryJson =
+        """
+        {
+          "places": [
+            {
+              "id": "food-1",
+              "displayName": {"text": "브런치 레스토랑"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5665, "longitude": 126.9780},
+              "types": ["korean_restaurant", "cafe", "food"]
+            }
+          ]
+        }
+        """;
+    String broaderFallbackJson =
+        """
+        {
+          "places": [
+            {
+              "id": "food-1",
+              "displayName": {"text": "브런치 레스토랑"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5665, "longitude": 126.9780},
+              "types": ["korean_restaurant", "cafe", "food"]
+            },
+            {
+              "id": "food-2",
+              "displayName": {"text": "한식당"},
+              "formattedAddress": "서울 중구",
+              "location": {"latitude": 37.5670, "longitude": 126.9785},
+              "types": ["korean_restaurant", "food"]
+            }
+          ]
+        }
+        """;
+    PlaceService fallbackService =
+        newPlaceService(
+            request -> {
+              capturedRequests.add(request);
+              String json = capturedRequests.size() == 1 ? sparsePrimaryJson : broaderFallbackJson;
+              return Mono.just(
+                  ClientResponse.create(HttpStatus.OK)
+                      .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                      .body(json)
+                      .build());
+            });
+
+    PlaceSearchResponse response =
+        fallbackService.searchCourseCandidates(
+            PlaceCategory.FOOD, 37.5665, 126.9780, 10000, List.of(MobilityType.HEARING_IMPAIRMENT));
+
+    assertThat(capturedRequests).hasSize(2);
+    assertThat(response.places()).hasSize(2);
+    assertThat(response.places())
+        .allSatisfy(place -> assertThat(place.category()).isEqualTo(PlaceCategory.FOOD));
   }
 
   private GooglePlaceResponseDto.Photo photo(String name) {
