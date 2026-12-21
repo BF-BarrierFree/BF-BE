@@ -31,13 +31,18 @@ public class AiCourseGenerateService {
   private final PlaceService placeService;
 
   // 후보 선택은 가까운 반경부터 하지만, Google 후보 수집은 코스당 카테고리별 한 번만 합니다.
-  private static final int[] SEARCH_RADII = {2000, 5000, 10000};
+  // 모든 후보가 중심 반경 10km 원 안에서 수집되므로 마지막 폴백은 거리 제한 없이 가장 가까운 후보를 고릅니다.
+  private static final int[] SEARCH_RADII = {2000, 5000, 10000, Integer.MAX_VALUE};
   private static final int COURSE_CANDIDATE_SEARCH_RADIUS = 10000;
   private static final int MAX_COURSE_CANDIDATE_SEARCHES = 5;
+  private static final List<String> SHOPPING_GOOGLE_TYPES =
+      List.of("shopping_mall", "department_store", "market");
 
   public AiCoursePreviewResponse generateCoursePreview(AiCourseGenerateRequest request) {
     List<AiCoursePlacePreview> places = new ArrayList<>();
     Set<String> usedPlaceIds = new HashSet<>();
+    Set<CourseSlot> filledSlots = new HashSet<>();
+    PlaceSearchResponse.PlaceSummary firstSelectedLodging = null;
     SearchContext searchContext = new SearchContext();
     double lat = request.region().getCenterLat();
     double lng = request.region().getCenterLng();
@@ -47,16 +52,24 @@ public class AiCourseGenerateService {
     for (CourseSlot slot : request.duration().getCompositionRule()) {
       PlaceSearchResponse.PlaceSummary selected =
           findBestPlaceForSlot(slot, request, usedPlaceIds, lat, lng, searchContext);
+      if (selected == null && slot == CourseSlot.LODGING && firstSelectedLodging != null) {
+        // 2박 이상 일정에서 신규 숙소 후보가 부족하면 1박 차 숙소를 연박으로 재사용합니다.
+        selected = firstSelectedLodging;
+      }
       if (selected == null) {
-        if (isRequired(slot)) {
+        if (isRequired(slot) && !filledSlots.contains(slot)) {
           log.warn("AI 코스 필수 장소 검색 실패: 지역={}, 슬롯={}", request.region(), slot);
           throw new CustomException(ErrorCode.PLACE_NOT_FOUND);
         }
-        log.warn("AI 코스 선택 장소 검색 실패로 슬롯을 건너뜁니다: 지역={}, 슬롯={}", request.region(), slot);
+        log.warn("AI 코스 추가 장소 후보 부족으로 슬롯을 건너뜁니다: 지역={}, 슬롯={}", request.region(), slot);
         continue;
       }
       places.add(AiCoursePlacePreview.from(places.size(), selected));
       usedPlaceIds.add(selected.placeId());
+      filledSlots.add(slot);
+      if (slot == CourseSlot.LODGING && firstSelectedLodging == null) {
+        firstSelectedLodging = selected;
+      }
       lat = selected.lat();
       lng = selected.lng();
     }
@@ -126,8 +139,17 @@ public class AiCourseGenerateService {
       }
       searchContext.recordSearch();
       PlaceSearchResponse response =
-          placeService.searchCourseCandidates(
-              category, lat, lng, COURSE_CANDIDATE_SEARCH_RADIUS, request.mobilityTypes());
+          category == PlaceCategory.ETC && request.theme() == CourseTheme.SHOPPING
+              ? placeService.searchCourseCandidates(
+                  PlaceCategory.ETC,
+                  SHOPPING_GOOGLE_TYPES,
+                  CourseTheme.SHOPPING.getLabel(),
+                  lat,
+                  lng,
+                  COURSE_CANDIDATE_SEARCH_RADIUS,
+                  request.mobilityTypes())
+              : placeService.searchCourseCandidates(
+                  category, lat, lng, COURSE_CANDIDATE_SEARCH_RADIUS, request.mobilityTypes());
       searchContext.addCandidates(category, response.places());
     }
   }

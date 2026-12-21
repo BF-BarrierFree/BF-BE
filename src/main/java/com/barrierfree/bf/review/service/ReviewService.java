@@ -25,7 +25,9 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -112,7 +114,7 @@ public class ReviewService {
       List<String> mobilities,
       List<String> facilities,
       Pageable pageable) {
-    validateSort(pageable);
+    validateSort(pageable, true);
     PlaceCategory category = categoryStr != null ? parseCategory(categoryStr) : null;
 
     List<MobilityType> mobilityTypes = parseMobilities(mobilities);
@@ -122,15 +124,25 @@ public class ReviewService {
     boolean hasFacilities = !facilityTypes.isEmpty();
 
     Page<Review> reviews =
-        reviewRepository.findFilteredReviews(
-            placeId,
-            category,
-            normalizeRegion(region),
-            mobilityTypes,
-            hasMobilities,
-            facilityTypes,
-            hasFacilities,
-            pageable);
+        isHelpfulSort(pageable)
+            ? reviewRepository.findFilteredReviewsOrderByHelpfulCount(
+                placeId,
+                category,
+                normalizeRegion(region),
+                mobilityTypes,
+                hasMobilities,
+                facilityTypes,
+                hasFacilities,
+                withoutSort(pageable))
+            : reviewRepository.findFilteredReviews(
+                placeId,
+                category,
+                normalizeRegion(region),
+                mobilityTypes,
+                hasMobilities,
+                facilityTypes,
+                hasFacilities,
+                pageable);
 
     return toResponses(reviews);
   }
@@ -257,10 +269,26 @@ public class ReviewService {
   }
 
   private void validateSort(Pageable pageable) {
-    if (pageable.getSort().stream()
-        .anyMatch(order -> !List.of("createdAt", "id").contains(order.getProperty()))) {
+    validateSort(pageable, false);
+  }
+
+  private void validateSort(Pageable pageable, boolean allowHelpfulSort) {
+    List<String> allowed =
+        allowHelpfulSort ? List.of("createdAt", "id", "helpfulCount") : List.of("createdAt", "id");
+    if (pageable.getSort().stream().anyMatch(order -> !allowed.contains(order.getProperty()))) {
       throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
     }
+  }
+
+  private boolean isHelpfulSort(Pageable pageable) {
+    return pageable.getSort().stream()
+        .anyMatch(order -> "helpfulCount".equals(order.getProperty()));
+  }
+
+  private Pageable withoutSort(Pageable pageable) {
+    return pageable.isUnpaged()
+        ? Pageable.unpaged()
+        : PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.unsorted());
   }
 
   private String normalizeRegion(String region) {

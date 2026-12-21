@@ -69,7 +69,7 @@ public class TaxiReservationService {
       Long userId, TaxiReservationRequest.CreateReservation request) {
     User user =
         userRepository
-            .findById(userId)
+            .findByIdAndIsDeletedFalse(userId)
             .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
     TaxiCenter center =

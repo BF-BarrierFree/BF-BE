@@ -14,6 +14,7 @@ import com.barrierfree.bf.place.dto.PublicBarrierFreeInfo;
 import com.barrierfree.bf.place.dto.PublicBarrierFreePlace;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -43,9 +45,13 @@ public class PlaceService {
       "https://places.googleapis.com/v1/places:searchText";
   private static final String NEARBY_SEARCH_URL =
       "https://places.googleapis.com/v1/places:searchNearby";
+  private static final String PLACE_DETAIL_URL_TEMPLATE =
+      "https://places.googleapis.com/v1/places/{placeId}";
   private static final int MAX_PHOTO_URL_COUNT = 7;
   private static final int GOOGLE_NEARBY_MAX_RESULT_COUNT = 20;
   private static final int CATEGORY_SEARCH_MAX_RESULT_COUNT = 100;
+  private static final int MAX_COURSE_PUBLIC_INFO_LOOKUPS = 8;
+  private static final Duration PHOTO_CACHE_MAX_AGE = Duration.ofHours(24);
   private static final String AUTOCOMPLETE_FIELD_MASK =
       "suggestions.placePrediction.placeId,"
           + "suggestions.placePrediction.text.text,"
@@ -62,24 +68,49 @@ public class PlaceService {
           + "places.userRatingCount,"
           + "places.photos.name";
   private static final String PLACE_FIELD_MASK = PLACE_RESULT_FIELD_MASK + ",nextPageToken";
-  // Nearby/category and AI-course candidate searches do not render contact data or opening hours.
-  // Keeping this mask at Pro prevents those background searches from being billed as Enterprise.
+  // Category map pins do not render contact data or opening hours.
+  // Keeping this mask at Pro prevents map-pin searches from being billed as Enterprise.
   private static final String NEARBY_PRO_FIELD_MASK =
       "places.id,"
           + "places.displayName,places.types,"
           + "places.formattedAddress,places.location,"
           + "places.accessibilityOptions,places.photos.name";
+  // AI course generation never renders photos, opening hours, or contact info in the FE.
+  // Keeping this mask at Pro without photos avoids Enterprise search billing and prevents
+  // downstream Place Photo Enterprise ($7/1k, 1,000 free/mo) calls.
+  private static final String COURSE_CANDIDATE_FIELD_MASK =
+      "places.id,"
+          + "places.displayName,places.types,"
+          + "places.formattedAddress,places.location,"
+          + "places.accessibilityOptions";
+  // Place Detail UI only renders core info, accessibility, opening hours, phone number, and photo.
+  // Excludes unused Enterprise+Atmosphere fields (reviews, editorialSummary, generativeSummary,
+  // allowsDogs, parkingOptions) and unused Enterprise fields (websiteUri, userRatingCount),
+  // downgrading Place Details from Enterprise+Atmosphere ($25/1k) to Enterprise ($20/1k).
+  private static final String PLACE_DETAIL_FIELD_MASK =
+      "id,displayName,formattedAddress,location,types,accessibilityOptions,"
+          + "regularOpeningHours.openNow,regularOpeningHours.weekdayDescriptions,"
+          + "nationalPhoneNumber,photos.name";
 
   @Value("${google.places.api-key}")
   private String googleApiKey;
 
   private final WebClient webClient;
-  private final PlaceTestService placeTestService;
   private final PlaceSearchHistoryService placeSearchHistoryService;
   private final TourBarrierFreeService tourBarrierFreeService;
 
   public PlaceAutocompleteResponse autocomplete(
       String keyword, String categoryValue, Double lat, Double lng, Integer radius) {
+    return autocomplete(keyword, categoryValue, lat, lng, radius, null);
+  }
+
+  public PlaceAutocompleteResponse autocomplete(
+      String keyword,
+      String categoryValue,
+      Double lat,
+      Double lng,
+      Integer radius,
+      String sessionToken) {
     validateKeyword(keyword);
     PlaceCategory category = PlaceCategory.from(categoryValue);
 
@@ -90,6 +121,9 @@ public class PlaceService {
 
     if (category != PlaceCategory.ETC) {
       requestBody.put("includedPrimaryTypes", category.getGoogleTypes());
+    }
+    if (sessionToken != null && !sessionToken.isBlank()) {
+      requestBody.put("sessionToken", sessionToken.trim());
     }
     putLocationBias(requestBody, lat, lng, radius);
 
@@ -108,6 +142,10 @@ public class PlaceService {
   }
 
   public PlaceDetailResponse getDetail(String placeId) {
+    return getDetail(placeId, null);
+  }
+
+  public PlaceDetailResponse getDetail(String placeId, String sessionToken) {
     if (placeId == null || placeId.isBlank()) {
       throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
     }
@@ -152,12 +190,7 @@ public class PlaceService {
           null);
     }
 
-    GooglePlaceResponseDto.Place place;
-    try {
-      place = placeTestService.getPlaceDetails(placeId);
-    } catch (RuntimeException e) {
-      throw toGoogleMapException("Details", Map.of("placeId", placeId), e);
-    }
+    GooglePlaceResponseDto.Place place = requestGooglePlaceDetail(placeId, sessionToken);
     if (place == null) {
       throw new CustomException(ErrorCode.FACILITY_NOT_FOUND);
     }
@@ -173,8 +206,6 @@ public class PlaceService {
             location == null ? null : location.getLatitude(),
             location == null ? null : location.getLongitude());
 
-    Integer reviewCount = getReviewCount(place);
-
     return new PlaceDetailResponse(
         place.getId(),
         name,
@@ -184,10 +215,10 @@ public class PlaceService {
         category,
         category.getLabel(),
         place.getNationalPhoneNumber(),
-        place.getWebsiteUri(),
+        null,
         openingHours == null ? null : openingHours.getOpenNow(),
         openingHours == null ? null : openingHours.getWeekdayDescriptions(),
-        reviewCount,
+        null,
         merge(
             accessibility == null ? null : accessibility.getWheelchairAccessibleEntrance(),
             publicInfo.ramp()),
@@ -225,10 +256,24 @@ public class PlaceService {
       String pageToken,
       List<MobilityType> userTypes,
       List<FacilityType> facilities) {
+    return search(
+        null, keyword, categoryValue, lat, lng, radius, pageSize, pageToken, userTypes, facilities);
+  }
+
+  public PlaceSearchResponse search(
+      Long userId,
+      String keyword,
+      String categoryValue,
+      Double lat,
+      Double lng,
+      Integer radius,
+      Integer pageSize,
+      String pageToken,
+      List<MobilityType> userTypes,
+      List<FacilityType> facilities) {
     validateKeyword(keyword);
     PlaceCategory category = PlaceCategory.from(categoryValue);
     int normalizedPageSize = normalizePageSize(pageSize);
-    boolean accessibilityFilterRequested = hasAccessibilityFilter(userTypes, facilities);
     Map<String, PublicBarrierFreeInfo> publicInfoCache = new HashMap<>();
 
     Map<String, Object> requestBody = new HashMap<>();
@@ -256,15 +301,18 @@ public class PlaceService {
                 .map(
                     place ->
                         toPlaceSummary(
-                            place, category, accessibilityFilterRequested, publicInfoCache))
+                            place,
+                            category,
+                            shouldLookupPublicInfo(place, userTypes, facilities),
+                            publicInfoCache))
                 .filter(place -> isWithinSearchArea(place, lat, lng, radius))
                 .filter(place -> matchesUserTypes(place, userTypes))
                 .filter(place -> matchesFacilities(place, facilities))
                 .limit(normalizedPageSize)
                 .toList();
 
-    if (pageToken == null || pageToken.isBlank()) {
-      placeSearchHistoryService.save(keyword, category, lat, lng, radius);
+    if (userId != null && (pageToken == null || pageToken.isBlank())) {
+      placeSearchHistoryService.save(userId, keyword, category, lat, lng, radius);
     }
 
     String nextPageToken = googleResponse == null ? null : googleResponse.getNextPageToken();
@@ -279,34 +327,102 @@ public class PlaceService {
    */
   public PlaceSearchResponse searchCourseCandidates(
       PlaceCategory category, double lat, double lng, int radius, List<MobilityType> userTypes) {
+    return searchCourseCandidates(category, null, null, lat, lng, radius, userTypes);
+  }
+
+  public PlaceSearchResponse searchCourseCandidates(
+      PlaceCategory category,
+      List<String> includedTypesOverride,
+      String categoryLabelOverride,
+      double lat,
+      double lng,
+      int radius,
+      List<MobilityType> userTypes) {
     validateMapSearchArea(lat, lng, radius);
-    if (category == null || category == PlaceCategory.ETC) {
+    boolean hasTypeOverride = includedTypesOverride != null && !includedTypesOverride.isEmpty();
+    if (category == null || (!hasTypeOverride && category == PlaceCategory.ETC)) {
       throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
     }
 
-    boolean accessibilityFilterRequested = hasAccessibilityFilter(userTypes, List.of());
+    List<String> targetGoogleTypes =
+        hasTypeOverride ? includedTypesOverride : category.getGoogleTypes();
     Map<String, PublicBarrierFreeInfo> publicInfoCache = new HashMap<>();
     Map<String, Object> requestBody = new HashMap<>();
     requestBody.put("languageCode", "ko");
     requestBody.put("regionCode", "KR");
     requestBody.put("rankPreference", "DISTANCE");
-    requestBody.put("includedTypes", category.getGoogleTypes());
+    boolean usedPrimaryTypes =
+        !hasTypeOverride && (category == PlaceCategory.FOOD || category == PlaceCategory.CAFE);
+    if (usedPrimaryTypes) {
+      requestBody.put("includedPrimaryTypes", targetGoogleTypes);
+    } else {
+      requestBody.put("includedTypes", targetGoogleTypes);
+    }
     requestBody.put("maxResultCount", GOOGLE_NEARBY_MAX_RESULT_COUNT);
     putLocationRestriction(requestBody, lat, lng, radius);
 
     GooglePlaceResponseDto googleResponse =
-        requestGoogleNearbySearch(requestBody, NEARBY_PRO_FIELD_MASK);
-    List<PlaceSearchResponse.PlaceSummary> places =
+        requestGoogleNearbySearch(requestBody, COURSE_CANDIDATE_FIELD_MASK);
+    List<GooglePlaceResponseDto.Place> rawPlaces =
         googleResponse == null || googleResponse.getPlaces() == null
             ? List.of()
-            : googleResponse.getPlaces().stream()
-                .map(
-                    place ->
-                        toPlaceSummary(
-                            place, category, accessibilityFilterRequested, publicInfoCache))
-                .filter(place -> isWithinSearchArea(place, lat, lng, radius))
-                .limit(GOOGLE_NEARBY_MAX_RESULT_COUNT)
-                .toList();
+            : googleResponse.getPlaces();
+    // 음식점/카페의 primaryType이 세부 타입(korean_restaurant 등)으로 잡혀 결과가 부족하면 includedTypes로 1회 보완합니다.
+    if (usedPrimaryTypes && rawPlaces.size() < 6) {
+      Map<String, Object> fallbackBody = new HashMap<>(requestBody);
+      fallbackBody.remove("includedPrimaryTypes");
+      fallbackBody.put("includedTypes", targetGoogleTypes);
+      GooglePlaceResponseDto fallbackResponse =
+          requestGoogleNearbySearch(fallbackBody, COURSE_CANDIDATE_FIELD_MASK);
+      if (fallbackResponse != null && fallbackResponse.getPlaces() != null) {
+        List<GooglePlaceResponseDto.Place> merged = new ArrayList<>(rawPlaces);
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
+        rawPlaces.forEach(
+            p -> {
+              if (p.getId() != null) {
+                seenIds.add(p.getId());
+              }
+            });
+        for (GooglePlaceResponseDto.Place candidate : fallbackResponse.getPlaces()) {
+          if (merged.size() >= GOOGLE_NEARBY_MAX_RESULT_COUNT) {
+            break;
+          }
+          if (candidate.getId() == null || seenIds.add(candidate.getId())) {
+            merged.add(candidate);
+          }
+        }
+        rawPlaces = merged;
+      }
+    }
+    if (rawPlaces.isEmpty()) {
+      return new PlaceSearchResponse(List.of(), null, false);
+    }
+
+    List<PlaceSearchResponse.PlaceSummary> places = new ArrayList<>();
+    int publicLookupCount = 0;
+    boolean tourApiRelevantCategory = isTourApiRelevantCourseCategory(category);
+    for (GooglePlaceResponseDto.Place place : rawPlaces) {
+      if (places.size() >= GOOGLE_NEARBY_MAX_RESULT_COUNT) {
+        break;
+      }
+      boolean lookupPublic =
+          tourApiRelevantCategory
+              && publicLookupCount < MAX_COURSE_PUBLIC_INFO_LOOKUPS
+              && shouldLookupPublicInfo(place, userTypes, List.of());
+      if (lookupPublic) {
+        publicLookupCount++;
+      }
+      PlaceSearchResponse.PlaceSummary summary =
+          toCourseCandidateSummary(
+              place,
+              category,
+              hasTypeOverride ? categoryLabelOverride : null,
+              lookupPublic,
+              publicInfoCache);
+      if (isLatitude(summary.lat()) && isLongitude(summary.lng())) {
+        places.add(summary);
+      }
+    }
     return new PlaceSearchResponse(places, null, false);
   }
 
@@ -325,7 +441,6 @@ public class PlaceService {
     }
 
     int limit = normalizeCategorySearchLimit(pageSize);
-    boolean accessibilityFilterRequested = hasAccessibilityFilter(userTypes, facilities);
     Map<String, PublicBarrierFreeInfo> publicInfoCache = new HashMap<>();
     List<PlaceSearchResponse.PlaceSummary> places = new ArrayList<>();
 
@@ -348,8 +463,9 @@ public class PlaceService {
         break;
       }
 
+      boolean lookupPublic = shouldLookupPublicInfo(place, userTypes, facilities);
       PlaceSearchResponse.PlaceSummary summary =
-          toPlaceSummary(place, category, accessibilityFilterRequested, publicInfoCache);
+          toPlaceSummary(place, category, lookupPublic, publicInfoCache);
       if (matchesUserTypes(summary, userTypes)
           && matchesFacilities(summary, facilities)
           && isWithinSearchArea(summary, lat, lng, radius)
@@ -378,8 +494,39 @@ public class PlaceService {
 
     MediaType contentType = imageResponse.getHeaders().getContentType();
     return ResponseEntity.status(imageResponse.getStatusCode())
+        .cacheControl(CacheControl.maxAge(PHOTO_CACHE_MAX_AGE).cachePublic())
         .contentType(contentType == null ? MediaType.IMAGE_JPEG : contentType)
         .body(imageResponse.getBody());
+  }
+
+  private GooglePlaceResponseDto.Place requestGooglePlaceDetail(
+      String placeId, String sessionToken) {
+    UriComponentsBuilder uriBuilder =
+        UriComponentsBuilder.fromUriString(PLACE_DETAIL_URL_TEMPLATE)
+            .queryParam("languageCode", "ko");
+    if (sessionToken != null && !sessionToken.isBlank()) {
+      uriBuilder.queryParam("sessionToken", sessionToken.trim());
+    }
+    String url = uriBuilder.buildAndExpand(placeId).toUriString();
+
+    try {
+      return webClient
+          .get()
+          .uri(url)
+          .header("X-Goog-Api-Key", googleApiKey)
+          .header("X-Goog-FieldMask", PLACE_DETAIL_FIELD_MASK)
+          .retrieve()
+          .onStatus(
+              HttpStatusCode::isError,
+              response -> {
+                log.error("Google Places Details failed. status={}", response.statusCode());
+                return Mono.error(new CustomException(ErrorCode.GOOGLE_MAP_API_FAILED));
+              })
+          .bodyToMono(GooglePlaceResponseDto.Place.class)
+          .block();
+    } catch (RuntimeException e) {
+      throw toGoogleMapException("Details", Map.of("placeId", placeId), e);
+    }
   }
 
   private GooglePlaceResponseDto requestGoogleTextSearch(Map<String, Object> requestBody) {
@@ -457,6 +604,55 @@ public class PlaceService {
       List<MobilityType> userTypes, List<FacilityType> facilities) {
     return (userTypes != null && !userTypes.isEmpty())
         || (facilities != null && !facilities.isEmpty());
+  }
+
+  private boolean shouldLookupPublicInfo(
+      GooglePlaceResponseDto.Place place,
+      List<MobilityType> userTypes,
+      List<FacilityType> facilities) {
+    if (!hasAccessibilityFilter(userTypes, facilities)) {
+      return false;
+    }
+    if (facilities != null && !facilities.isEmpty()) {
+      return true;
+    }
+    return !matchesGoogleAccessibility(place, userTypes);
+  }
+
+  private boolean matchesGoogleAccessibility(
+      GooglePlaceResponseDto.Place place, List<MobilityType> userTypes) {
+    if (place == null || place.getAccessibilityOptions() == null || userTypes == null) {
+      return false;
+    }
+    GooglePlaceResponseDto.AccessibilityOptions accessibility = place.getAccessibilityOptions();
+    for (MobilityType userType : userTypes) {
+      if (userType == null) {
+        continue;
+      }
+      boolean matched =
+          switch (userType) {
+            case WHEELCHAIR ->
+                Boolean.TRUE.equals(accessibility.getWheelchairAccessibleEntrance())
+                    || Boolean.TRUE.equals(accessibility.getWheelchairAccessibleParking())
+                    || Boolean.TRUE.equals(accessibility.getWheelchairAccessibleRestroom())
+                    || Boolean.TRUE.equals(accessibility.getWheelchairAccessibleSeating());
+            case STROLLER -> Boolean.TRUE.equals(accessibility.getWheelchairAccessibleEntrance());
+            case COGNITIVE_DEVELOPMENTAL ->
+                Boolean.TRUE.equals(accessibility.getWheelchairAccessibleEntrance())
+                    || Boolean.TRUE.equals(accessibility.getWheelchairAccessibleRestroom());
+            case VISUAL_IMPAIRMENT, HEARING_IMPAIRMENT, OTHER -> false;
+          };
+      if (matched) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean isTourApiRelevantCourseCategory(PlaceCategory category) {
+    return category == PlaceCategory.TOUR_CULTURE
+        || category == PlaceCategory.PARK_TRAIL
+        || category == PlaceCategory.LODGING;
   }
 
   private boolean isWithinSearchArea(
@@ -581,6 +777,69 @@ public class PlaceService {
 
     return new PlaceAutocompleteResponse.Suggestion(
         prediction.getPlaceId(), name, description, secondaryText, category, category.getLabel());
+  }
+
+  private PlaceSearchResponse.PlaceSummary toCourseCandidateSummary(
+      GooglePlaceResponseDto.Place place,
+      PlaceCategory requestedCategory,
+      String categoryLabelOverride,
+      boolean lookupPublicInfo,
+      Map<String, PublicBarrierFreeInfo> publicInfoCache) {
+    PlaceCategory resolvedCategory = requestedCategory;
+    String categoryLabel =
+        categoryLabelOverride != null && !categoryLabelOverride.isBlank()
+            ? categoryLabelOverride
+            : resolvedCategory.getLabel();
+    GooglePlaceResponseDto.Location location = place.getLocation();
+    GooglePlaceResponseDto.AccessibilityOptions accessibility = place.getAccessibilityOptions();
+    String name = place.getDisplayName() == null ? null : place.getDisplayName().getText();
+    PublicBarrierFreeInfo publicInfo =
+        lookupPublicInfo
+            ? getPublicInfo(
+                name,
+                location == null ? null : location.getLatitude(),
+                location == null ? null : location.getLongitude(),
+                publicInfoCache)
+            : PublicBarrierFreeInfo.empty();
+
+    return new PlaceSearchResponse.PlaceSummary(
+        place.getId(),
+        name,
+        place.getFormattedAddress(),
+        location == null ? null : location.getLatitude(),
+        location == null ? null : location.getLongitude(),
+        resolvedCategory,
+        categoryLabel,
+        null,
+        null,
+        null,
+        null,
+        merge(
+            accessibility == null ? null : accessibility.getWheelchairAccessibleEntrance(),
+            publicInfo.ramp()),
+        merge(
+            accessibility == null ? null : accessibility.getWheelchairAccessibleParking(),
+            publicInfo.accessibleParking()),
+        merge(
+            accessibility == null ? null : accessibility.getWheelchairAccessibleRestroom(),
+            publicInfo.accessibleRestroom()),
+        merge(
+            accessibility == null ? null : accessibility.getWheelchairAccessibleSeating(),
+            publicInfo.wheelchairSeat()),
+        publicInfo.elevator(),
+        publicInfo.ramp(),
+        publicInfo.voiceGuidance(),
+        publicInfo.brailleBlock(),
+        publicInfo.hearingSupport(),
+        publicInfo.strollerRental(),
+        publicInfo.nursingRoom(),
+        publicInfo.wheelchairRental(),
+        publicInfo.signLanguage(),
+        publicInfo.restArea(),
+        publicInfo.subtitleService(),
+        resolveAccessibilityDataSource(publicInfo, lookupPublicInfo),
+        null,
+        List.of());
   }
 
   private PlaceSearchResponse.PlaceSummary toPlaceSummary(

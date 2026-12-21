@@ -5,6 +5,7 @@ import com.barrierfree.bf.global.exception.ErrorCode;
 import com.barrierfree.bf.place.domain.PlaceCategory;
 import com.barrierfree.bf.place.dto.PlaceSearchHistoryResponse;
 import com.barrierfree.bf.place.repository.PlaceSearchHistoryJdbcRepository;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -18,24 +19,41 @@ public class PlaceSearchHistoryService {
   private final PlaceSearchHistoryJdbcRepository repository;
 
   public void save(
-      String keyword, PlaceCategory category, Double latitude, Double longitude, Integer radius) {
-    repository.save(keyword, category, latitude, longitude, radius);
+      Long userId,
+      String keyword,
+      PlaceCategory category,
+      Double latitude,
+      Double longitude,
+      Integer radius) {
+    if (userId == null || keyword == null || keyword.isBlank()) {
+      return;
+    }
+    repository.save(userId, keyword.trim(), category, latitude, longitude, radius);
   }
 
-  public PlaceSearchHistoryResponse getRecent(Integer size) {
+  public PlaceSearchHistoryResponse getRecent(Long userId, Integer size) {
+    if (userId == null) {
+      return new PlaceSearchHistoryResponse(List.of());
+    }
     int normalizedSize = normalizeSize(size);
-    return new PlaceSearchHistoryResponse(repository.findRecent(normalizedSize));
+    return new PlaceSearchHistoryResponse(repository.findRecentByUserId(userId, normalizedSize));
   }
 
-  public void delete(Long historyId) {
+  public void delete(Long userId, Long historyId) {
+    if (userId == null) {
+      throw new CustomException(ErrorCode.HANDLE_ACCESS_DENIED);
+    }
     if (historyId == null || historyId < 1) {
       throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
     }
-    repository.deleteById(historyId);
+    repository.deleteByIdAndUserId(historyId, userId);
   }
 
-  public void deleteAll() {
-    repository.deleteAll();
+  public void deleteAll(Long userId) {
+    if (userId == null) {
+      throw new CustomException(ErrorCode.HANDLE_ACCESS_DENIED);
+    }
+    repository.deleteAllByUserId(userId);
   }
 
   private int normalizeSize(Integer size) {
