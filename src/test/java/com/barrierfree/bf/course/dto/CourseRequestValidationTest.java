@@ -29,7 +29,7 @@ class CourseRequestValidationTest {
   void validatesRequiredAiCoursePlaceFields() {
     try (var validatorFactory = Validation.buildDefaultValidatorFactory()) {
       var validator = validatorFactory.getValidator();
-      var place = new AiCoursePlaceSaveDto(null, null, null, null, null, null, null);
+      var place = new AiCoursePlaceSaveDto(null, null, null, null, null, null, null, null);
 
       var violations = validator.validate(new AiCourseSaveRequest("서울 코스", List.of(place)));
 
@@ -58,12 +58,35 @@ class CourseRequestValidationTest {
       var validator = validatorFactory.getValidator();
       var place =
           new AiCoursePlaceSaveDto(
-              "place-1", "서울역", PlaceCategory.TRANSPORTATION, null, 37.55, 126.97, null);
+              "place-1", "서울역", PlaceCategory.TRANSPORTATION, null, 37.55, 126.97, null, null);
 
       var violations =
           validator.validate(new AiCourseSaveRequest("서울 코스", Collections.nCopies(8, place)));
 
       assertThat(violations).isEmpty();
+    }
+  }
+
+  @Test
+  void rejectsOverlongRecommendationReason() {
+    try (var validatorFactory = Validation.buildDefaultValidatorFactory()) {
+      var validator = validatorFactory.getValidator();
+      var place =
+          new AiCoursePlaceSaveDto(
+              "place-1",
+              "서울역",
+              PlaceCategory.TRANSPORTATION,
+              null,
+              37.55,
+              126.97,
+              null,
+              "가".repeat(201));
+
+      var violations = validator.validate(new AiCourseSaveRequest("서울 코스", List.of(place)));
+
+      assertThat(violations)
+          .extracting(violation -> violation.getPropertyPath().toString())
+          .containsExactly("places[0].recommendationReason");
     }
   }
 }

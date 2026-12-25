@@ -16,10 +16,15 @@ public record AiCoursePlacePreview(
     Double latitude,
     Double longitude,
     String photoUrl, // 대표 사진 URL
-    String accessibilityDataSource // 배리어프리 정보 출처
+    String accessibilityDataSource, // 배리어프리 정보 출처
+    String recommendationReason, // AI 장소 추천 이유
+    boolean accessibilityMatched // 확인된 무장애 시설 기반 추천 이유 여부
     ) {
   public static AiCoursePlacePreview from(
-      Integer sequence, PlaceSearchResponse.PlaceSummary summary) {
+      Integer sequence,
+      PlaceSearchResponse.PlaceSummary summary,
+      String recommendationReason,
+      boolean accessibilityMatched) {
     return AiCoursePlacePreview.builder()
         .sequence(sequence)
         .placeId(summary.placeId())
@@ -31,6 +36,8 @@ public record AiCoursePlacePreview(
         .longitude(summary.lng())
         .photoUrl(summary.photoUrl())
         .accessibilityDataSource(summary.accessibilityDataSource())
+        .recommendationReason(recommendationReason)
+        .accessibilityMatched(accessibilityMatched)
         .build();
   }
 }

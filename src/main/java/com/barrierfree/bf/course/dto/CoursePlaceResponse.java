@@ -1,5 +1,6 @@
 package com.barrierfree.bf.course.dto;
 
+import com.barrierfree.bf.course.domain.RecommendationReasonGenerator;
 import com.barrierfree.bf.course.entity.CoursePlace;
 import com.barrierfree.bf.place.domain.PlaceCategory;
 import lombok.Builder;
@@ -15,8 +16,12 @@ public record CoursePlaceResponse(
     Double longitude,
     String photoUrl,
     String distanceToNext,
+    String recommendationReason,
     String movingTip) {
   public static CoursePlaceResponse from(CoursePlace place) {
+    String normalizedReason =
+        RecommendationReasonGenerator.normalizeLegacyCaution(
+            place.getMovingTip(), place.getCategory());
     return CoursePlaceResponse.builder()
         .id(place.getId())
         .sequence(place.getSequence())
@@ -27,7 +32,8 @@ public record CoursePlaceResponse(
         .longitude(place.getLongitude())
         .photoUrl(place.getPhotoUrl())
         .distanceToNext(place.getDistanceToNext())
-        .movingTip(place.getMovingTip())
+        .recommendationReason(normalizedReason)
+        .movingTip(normalizedReason)
         .build();
   }
 }
