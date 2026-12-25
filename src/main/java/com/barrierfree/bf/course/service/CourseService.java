@@ -1,5 +1,6 @@
 package com.barrierfree.bf.course.service;
 
+import com.barrierfree.bf.course.domain.RecommendationReasonGenerator;
 import com.barrierfree.bf.course.dto.*;
 import com.barrierfree.bf.course.entity.Course;
 import com.barrierfree.bf.course.entity.CoursePlace;
@@ -146,6 +147,16 @@ public class CourseService {
                 nextPlace.longitude(), nextPlace.latitude());
       }
 
+      String sanitizedReason =
+          RecommendationReasonGenerator.sanitize(placeDto.recommendationReason());
+      if (i == 0 && RecommendationReasonGenerator.isProximityReason(sanitizedReason)) {
+        sanitizedReason = null;
+      }
+      String recommendationReason =
+          sanitizedReason != null
+              ? sanitizedReason
+              : RecommendationReasonGenerator.fallbackForCategory(placeDto.category());
+
       // 스냅샷 엔티티 생성
       CoursePlace coursePlace =
           CoursePlace.builder()
@@ -158,7 +169,7 @@ public class CourseService {
               .longitude(placeDto.longitude())
               .photoUrl(placeDto.photoUrl())
               .distanceToNext(distanceToNext)
-              .movingTip(generateMovingTip(placeDto.category()))
+              .movingTip(recommendationReason)
               .build();
 
       course.addPlace(coursePlace);
@@ -224,6 +235,20 @@ public class CourseService {
                     current.longitude(), current.latitude(), next.longitude(), next.latitude());
       }
 
+      String preservedReason = RecommendationReasonGenerator.sanitize(current.movingTip());
+      if (RecommendationReasonGenerator.isProximityReason(preservedReason)) {
+        boolean samePreviousStop = false;
+        if (i > 0) {
+          PlaceSnapshot prev = resolvedPlaces.get(i - 1);
+          String incomingLegKey =
+              legKey(prev.longitude(), prev.latitude(), current.longitude(), current.latitude());
+          samePreviousStop =
+              incomingLegKey != null && existingLegDistances.containsKey(incomingLegKey);
+        }
+        if (!samePreviousStop) {
+          preservedReason = null;
+        }
+      }
       CoursePlace coursePlace =
           CoursePlace.builder()
               .sequence(i)
@@ -235,7 +260,11 @@ public class CourseService {
               .longitude(current.longitude())
               .photoUrl(current.photoUrl())
               .distanceToNext(distanceToNext)
-              .movingTip(generateMovingTip(current.category()))
+              .movingTip(
+                  preservedReason != null
+                      ? RecommendationReasonGenerator.normalizeLegacyCaution(
+                          preservedReason, current.category())
+                      : RecommendationReasonGenerator.fallbackForCategory(current.category()))
               .build();
 
       course.addPlace(coursePlace);
@@ -256,7 +285,8 @@ public class CourseService {
       String address,
       Double latitude,
       Double longitude,
-      String photoUrl) {
+      String photoUrl,
+      String movingTip) {
     private static PlaceSnapshot from(SavedPlace savedPlace) {
       return new PlaceSnapshot(
           savedPlace.getPlaceId(),
@@ -265,7 +295,8 @@ public class CourseService {
           savedPlace.getAddress(),
           savedPlace.getLatitude(),
           savedPlace.getLongitude(),
-          savedPlace.getPhotoUrl());
+          savedPlace.getPhotoUrl(),
+          null);
     }
 
     private static PlaceSnapshot from(CoursePlace coursePlace) {
@@ -276,7 +307,8 @@ public class CourseService {
           coursePlace.getAddress(),
           coursePlace.getLatitude(),
           coursePlace.getLongitude(),
-          coursePlace.getPhotoUrl());
+          coursePlace.getPhotoUrl(),
+          coursePlace.getMovingTip());
     }
   }
 
@@ -306,20 +338,5 @@ public class CourseService {
     } else {
       return String.format("%.1fkm", meters / 1000.0); // 예: 1.3km
     }
-  }
-
-  /** 장소 카테고리에 맞춰 동선 팁을 생성합니다. (기획에 맞춰 추후 내용 고도화 가능) */
-  private String generateMovingTip(PlaceCategory category) {
-    if (category == null) return "접근로 단차에 유의하며 이동하세요.";
-
-    return switch (category) {
-      case FOOD, CAFE -> "출입구 턱이나 휠체어 진입 가능 여부를 매장에 미리 확인하시면 좋습니다.";
-      case TOUR_CULTURE -> "관광지 내 휠체어용 완만한 경사로나 전용 산책로를 이용해 보세요.";
-      case PARK_TRAIL -> "포장된 산책로를 이용하시고, 경사 구간에서는 주의해 주세요.";
-      case LODGING -> "장애인 전용 객실이나 엘리베이터 접근성을 데스크에 문의하세요.";
-      case TRANSPORTATION -> "엘리베이터 위치나 교통약자 승하차 지원 서비스를 미리 확인하세요.";
-      case PUBLIC_FACILITY -> "엘리베이터가 잘 갖춰져 있으며, 1층 중심 동선을 추천합니다.";
-      case ETC -> "완만한 경사로를 이용하고, 필요한 경우 내부 안내 데스크에 문의하세요.";
-    };
   }
 }

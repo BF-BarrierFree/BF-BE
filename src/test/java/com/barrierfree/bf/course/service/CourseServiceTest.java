@@ -87,7 +87,7 @@ class CourseServiceTest {
             .latitude(37.5796)
             .longitude(126.9770)
             .distanceToNext("650m")
-            .movingTip("팁")
+            .movingTip("휠체어 출입구·엘리베이터 이용 가능")
             .build();
     CoursePlace stop2 =
         CoursePlace.builder()
@@ -99,7 +99,7 @@ class CourseServiceTest {
             .latitude(37.5826)
             .longitude(126.9830)
             .distanceToNext(null)
-            .movingTip("팁")
+            .movingTip("이전 장소와 가까워 여유롭게 쉬어가기 좋은 카페")
             .build();
     ReflectionTestUtils.setField(stop1, "id", 101L);
     ReflectionTestUtils.setField(stop2, "id", 102L);
@@ -117,7 +117,54 @@ class CourseServiceTest {
     assertThat(updated.places()).hasSize(2);
     assertThat(updated.places().getFirst().name()).isEqualTo("경복궁");
     assertThat(updated.places().getFirst().distanceToNext()).isEqualTo("650m");
+    assertThat(updated.places().getFirst().recommendationReason()).isEqualTo("휠체어 출입구·엘리베이터 이용 가능");
+    assertThat(updated.places().get(1).recommendationReason())
+        .isEqualTo("이전 장소와 가까워 여유롭게 쉬어가기 좋은 카페");
     verify(orsRouteService, never())
         .getWheelchairRoute(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+  }
+
+  @Test
+  void replacesStaleProximityReasonWhenStopMovesToFirstPositionOnUpdate() {
+    User owner = User.builder().socialId("kakao-1").nickname("owner").role(Role.USER).build();
+    Course aiCourse = Course.builder().user(owner).title("기존 AI 코스").isAiGenerated(true).build();
+    CoursePlace stop1 =
+        CoursePlace.builder()
+            .sequence(0)
+            .originalPlaceId("google-1")
+            .name("경복궁")
+            .category(PlaceCategory.TOUR_CULTURE)
+            .latitude(37.5796)
+            .longitude(126.9770)
+            .distanceToNext("650m")
+            .movingTip("휠체어 출입구·엘리베이터 이용 가능")
+            .build();
+    CoursePlace stop2 =
+        CoursePlace.builder()
+            .sequence(1)
+            .originalPlaceId("google-2")
+            .name("삼청동 카페")
+            .category(PlaceCategory.CAFE)
+            .latitude(37.5826)
+            .longitude(126.9830)
+            .distanceToNext(null)
+            .movingTip("이전 장소와 가까워 여유롭게 쉬어가기 좋은 카페")
+            .build();
+    ReflectionTestUtils.setField(stop1, "id", 101L);
+    ReflectionTestUtils.setField(stop2, "id", 102L);
+    aiCourse.addPlace(stop1);
+    aiCourse.addPlace(stop2);
+
+    when(courseRepository.findByIdAndUserIdWithPlaces(5L, 1L)).thenReturn(Optional.of(aiCourse));
+    when(savedPlaceRepository.findByIdAndPlaceListUserId(101L, 1L)).thenReturn(Optional.empty());
+    when(savedPlaceRepository.findByIdAndPlaceListUserId(102L, 1L)).thenReturn(Optional.empty());
+
+    CourseResponse reordered =
+        service.updateCourse(1L, 5L, new CourseUpdateRequest("순서 변경 코스", List.of(102L, 101L)));
+
+    assertThat(reordered.places().getFirst().name()).isEqualTo("삼청동 카페");
+    assertThat(reordered.places().getFirst().recommendationReason())
+        .isEqualTo("이동 중 여유롭게 쉬어가기 좋은 카페");
+    assertThat(reordered.places().get(1).recommendationReason()).isEqualTo("휠체어 출입구·엘리베이터 이용 가능");
   }
 }

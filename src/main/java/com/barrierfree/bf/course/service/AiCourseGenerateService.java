@@ -2,6 +2,7 @@ package com.barrierfree.bf.course.service;
 
 import com.barrierfree.bf.course.domain.CourseDuration.CourseSlot;
 import com.barrierfree.bf.course.domain.CourseTheme;
+import com.barrierfree.bf.course.domain.RecommendationReasonGenerator;
 import com.barrierfree.bf.course.dto.AiCourseGenerateRequest;
 import com.barrierfree.bf.course.dto.AiCoursePlacePreview;
 import com.barrierfree.bf.course.dto.AiCoursePreviewResponse;
@@ -64,7 +65,17 @@ public class AiCourseGenerateService {
         log.warn("AI 코스 추가 장소 후보 부족으로 슬롯을 건너뜁니다: 지역={}, 슬롯={}", request.region(), slot);
         continue;
       }
-      places.add(AiCoursePlacePreview.from(places.size(), selected));
+      Double distanceFromPreviousMeters =
+          places.isEmpty() ? null : distanceMeters(lat, lng, selected);
+      RecommendationReasonGenerator.GeneratedReason generatedReason =
+          RecommendationReasonGenerator.generateWithMeta(
+              selected, request, places.size(), distanceFromPreviousMeters);
+      places.add(
+          AiCoursePlacePreview.from(
+              places.size(),
+              selected,
+              generatedReason.reason(),
+              generatedReason.accessibilityMatched()));
       usedPlaceIds.add(selected.placeId());
       filledSlots.add(slot);
       if (slot == CourseSlot.LODGING && firstSelectedLodging == null) {

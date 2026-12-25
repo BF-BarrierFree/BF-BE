@@ -135,6 +135,8 @@ class CourseControllerTest {
     var preview = mapper.readTree(previewResult.getResponse().getContentAsString()).get("data");
     int count = duration.getCompositionRule().size();
     assertThat(preview.get("places").size()).isEqualTo(count);
+    String firstPreviewReason = preview.get("places").get(0).get("recommendationReason").asText();
+    assertThat(firstPreviewReason).isNotBlank();
     var request = mapper.createObjectNode();
     request.set("title", preview.get("courseTitle"));
     request.set("places", preview.get("places"));
@@ -148,7 +150,9 @@ class CourseControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.code").value("SUCCESS"))
         .andExpect(jsonPath("$.data.places.length()").value(count))
-        .andExpect(jsonPath("$.data.places[0].distanceToNext").value("500m"));
+        .andExpect(jsonPath("$.data.places[0].distanceToNext").value("500m"))
+        .andExpect(jsonPath("$.data.places[0].recommendationReason").value(firstPreviewReason))
+        .andExpect(jsonPath("$.data.places[0].movingTip").value(firstPreviewReason));
     var captor = ArgumentCaptor.forClass(Course.class);
     verify(courseRepository).save(captor.capture());
     var saved = captor.getValue();

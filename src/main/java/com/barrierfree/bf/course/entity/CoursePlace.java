@@ -60,7 +60,7 @@ public class CoursePlace extends BaseEntity {
   @Column(length = 50)
   private String distanceToNext;
 
-  // 장소 간 이동 시 무장애 동선 팁 (예: "완만한 경사로 이용, 내부 안내 데스크 문의")
+  // AI 장소 추천 이유 (기존 컬럼명 moving_tip 유지)
   @Column(length = 500)
   private String movingTip;
 
